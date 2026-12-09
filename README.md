@@ -55,6 +55,7 @@ Architecture is either supplied explicitly (`--arch` / `-a`) or auto-detected fr
 - **QEMU image emulation** – `scripts/prepare_qemu_repro.sh` builds an interactive lab (GDB stub, serial logging, memory dump) for the selected architecture. aarch64 virt and riscv64 virt support virtualization and early-boot analysis; mips malta and ppc cover common router and IoT boards.
 - **Ghidra target reversing / analysis** – `scripts/ghidra_loader.py` is aimed at boot images and extracted modules (the code that parses untrusted input). It auto-detects or accepts an architecture, writes a processor config, and can invoke Ghidra headless when `GHIDRA_HOME` is set. Payload analysis is supported but secondary.
 - **YAML rule scanner** – FwHunt-style matching for LogoFAIL, PKfail, FIT, SMM callout, DXE protocol, option ROM, and signature-list patterns.
+- **Platform Key / PKfail key management and verification** – the `keys/` directory contains the CERT/CC distributed AMI test Platform Key certificates (`AmiTestPk00.p7`–`AmiTestPk03.p7` and related content). `scripts/verify_pkfail.py` performs local string matching for the well-known “DO NOT TRUST” / “AMI Test PK” indicators inside a firmware image or extracted PK variable, and can optionally attempt an online check against Binarly’s pk.fail service. This supports detection and research of CVE-2024-8105 / VU#455367 style default-key issues before or during deeper analysis.
 - **Exploit helper generator** – PXE injector plus non-PXE branches (LogoFAIL image, FIT, SMM/DXE, bootloader, generic) and ROP chain generation (`--type rop` stages a helper; `scripts/generate_rop.py` searches gadgets via Capstone and optional ROPgadget/ropper, then writes a chain stub).
 - **CVE-tailored payload generator** – reproducible lab inputs when a real fuzzer crash is not yet available.
 - **Idempotent deploy scripts** – install multi-arch QEMU, Capstone, Keystone, and related Platform/Firmware only if missing.
@@ -416,6 +417,19 @@ Use it to create a reproducible lab input, then feed the result to `generate_exp
 ### scripts/generate_exploit.py
 
 Turns a crashing input into a delivery helper. The `--type` flag selects the branch: `pxe` for a UDP injector, or one of the non-PXE branches (`logofail`, `fit`, `smm`, `dxe`, `bootloader`, `generic`) that stage an image or payload for the guest.
+
+### scripts/verify_pkfail.py
+
+Local verification of Platform Key material for PKfail (CVE-2024-8105 / VU#455367).  
+Scans a firmware image, extracted PK variable, or certificate file for the well-known AMI test Platform Key subject strings (“DO NOT TRUST”, “AMI Test PK”).  
+When the optional `--online` flag is given and network is available, it also attempts a best-effort upload to Binarly’s pk.fail checker.  
+Use it early in reconnaissance on any UEFI image that may contain a default or test Platform Key, and as a unit-test target for the keys under `keys/`.
+
+```bash
+python3 scripts/verify_pkfail.py keys/AmiTestPk00.p7
+python3 scripts/verify_pkfail.py samples/pkfail_test_key.bin
+python3 scripts/verify_pkfail.py --online samples/lenovo_ideapad_slim3_15iah8_ltcn25ww_vulnerable.fd
+```
 
 ### scripts/prepare_qemu_repro.sh
 
