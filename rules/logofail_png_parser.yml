@@ -1,0 +1,12 @@
+BRLY-LOGOFAIL-PNG-PARSER:
+  meta:
+    author: BootFuzz (inspired by Binarly LogoFAIL research)
+    name: BRLY-LOGOFAIL-PNG-PARSER
+    description: Detects PNG image-parser markers commonly associated with LogoFAIL-class issues
+    namespace: vulnerabilities
+  wide_strings:
+    - utf16le: PNG
+    - utf16le: IHDR
+  hex_strings:
+    - "89504E47"   # PNG magic
+    - "49484452"   # 'IHDR'

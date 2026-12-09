@@ -1,0 +1,11 @@
+BRLY-LOGOFAIL-IMAGE-PARSER:
+  meta:
+    author: BootFuzz (inspired by Binarly FwHunt)
+    name: BRLY-LOGOFAIL-IMAGE-PARSER
+    description: Detects common image-parser related strings and patterns associated with LogoFAIL-class issues
+    namespace: vulnerabilities
+  wide_strings:
+    - utf16le: Logo
+    - utf16le: BMP
+  hex_strings:
+    - 424D          # BMP magic 'BM'

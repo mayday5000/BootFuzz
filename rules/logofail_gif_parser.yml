@@ -1,0 +1,11 @@
+BRLY-LOGOFAIL-GIF-PARSER:
+  meta:
+    author: BootFuzz (inspired by Binarly LogoFAIL research)
+    name: BRLY-LOGOFAIL-GIF-PARSER
+    description: Detects GIF image-parser markers associated with LogoFAIL-class issues
+    namespace: vulnerabilities
+  wide_strings:
+    - utf16le: GIF
+    - utf16le: GIF89a
+  hex_strings:
+    - "47494638"   # 'GIF8'

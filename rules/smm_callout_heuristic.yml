@@ -1,0 +1,12 @@
+BRLY-SMM-CALLOUT:
+  meta:
+    author: BootFuzz (inspired by Binarly SMM research)
+    name: BRLY-SMM-CALLOUT
+    description: Heuristic markers often present in combined DXE/SMM drivers that may contain callout issues
+    namespace: vulnerabilities
+  wide_strings:
+    - utf16le: Smm
+    - utf16le: SMRAM
+    - utf16le: Communicate
+  volume_guids:
+    - 74D936FA-D8BD-4633-B64D-6424BDD23D24

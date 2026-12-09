@@ -1,0 +1,10 @@
+BRLY-SIGLIST-TRUNCATED:
+  meta:
+    author: BootFuzz
+    name: BRLY-SIGLIST-TRUNCATED
+    description: Heuristic for EFI_SIGNATURE_LIST structures that may be truncated or malformed
+    namespace: vulnerabilities
+  wide_strings:
+    - utf16le: SignatureList
+  hex_strings:
+    - "00000000"   # common size-zero or truncated list marker (lab heuristic)

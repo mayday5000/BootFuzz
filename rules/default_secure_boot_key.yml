@@ -1,0 +1,12 @@
+BRLY-DEFAULT-SECUREBOOT-KEY:
+  meta:
+    author: BootFuzz (inspired by Binarly PKfail research)
+    name: BRLY-DEFAULT-SECUREBOOT-KEY
+    description: Heuristic for default or test Platform Key / Key Exchange Key patterns
+    namespace: vulnerabilities
+  wide_strings:
+    - utf16le: Platform Key
+    - utf16le: PK
+    - utf16le: KEK
+    - utf16le: AMI
+    - utf16le: Test Key

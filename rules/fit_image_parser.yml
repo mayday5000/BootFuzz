@@ -1,0 +1,11 @@
+BRLY-FIT-IMAGE-PARSER:
+  meta:
+    author: BootFuzz
+    name: BRLY-FIT-IMAGE-PARSER
+    description: Heuristic for Flattened Image Tree (FIT) / U-Boot image structures
+    namespace: vulnerabilities
+  wide_strings:
+    - utf16le: FIT
+    - utf16le: configurations
+  hex_strings:
+    - D00DFEED   # FDT magic

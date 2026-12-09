@@ -1,0 +1,11 @@
+BRLY-OPTION-ROM-OVERFLOW:
+  meta:
+    author: BootFuzz
+    name: BRLY-OPTION-ROM-OVERFLOW
+    description: Markers associated with legacy option ROM or PXE option buffer handling
+    namespace: vulnerabilities
+  wide_strings:
+    - utf16le: OptionROM
+    - utf16le: PXE
+  hex_strings:
+    - 55AA         # option ROM signature

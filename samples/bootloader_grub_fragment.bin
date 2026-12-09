@@ -1,0 +1,5 @@
+set root=(hd0,1)
+linux /boot/vmlinuz
+initrd /boot/initrd
+boot
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA

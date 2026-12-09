@@ -1,0 +1,13 @@
+BRLY-PKFAIL-DEFAULT-KEY:
+  meta:
+    author: BootFuzz (inspired by Binarly PKfail research)
+    name: BRLY-PKFAIL-DEFAULT-KEY
+    description: Heuristic for default/test Platform Key patterns
+    namespace: vulnerabilities
+  wide_strings:
+    - utf16le: AMI
+    - utf16le: Platform Key
+
+  hex_strings:
+    - 444F204E4F54205452555354   # "DO NOT TRUST"
+    - 414D49                     # "AMI"

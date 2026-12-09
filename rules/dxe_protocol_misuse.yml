@@ -1,0 +1,11 @@
+BRLY-DXE-PROTOCOL-MISUSE:
+  meta:
+    author: BootFuzz
+    name: BRLY-DXE-PROTOCOL-MISUSE
+    description: Common protocol GUIDs and strings that appear in DXE modules with historical misuse patterns
+    namespace: vulnerabilities
+  wide_strings:
+    - utf16le: LocateProtocol
+    - utf16le: HandleProtocol
+  hex_strings:
+    - EF9FC172A1B24693B3276D32FC416042   # EFI_HII_DATABASE_PROTOCOL_GUID (example)
