@@ -1,0 +1,12 @@
+BdsDxe: loading Boot0001 "UEFI Shell" from PciRoot(0x0)/Pci(0x1F,0x2)/Sata(0x0,0xFFFF,0x0)
+UEFI Interactive Shell v2.2
+Shell> map -r
+FS0: Alias(s):HD0a0:;BLK0:
+     PciRoot(0x0)/Pci(0x2,0x0)/Pci(0x0,0x0)/HD(1,MBR,0x00000000,0x3F,0xFBFC1)
+Shell> fs0:
+FS0:\> ls
+Directory of: FS0:\
+  good_logo.bmp
+  0 File(s)  178 bytes
+  1 Dir(s)
+FS0:\> exit

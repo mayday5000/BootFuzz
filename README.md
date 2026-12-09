@@ -919,6 +919,13 @@ Those two markers are the unit-test definition of a successful payload delivery.
 
 Fixtures: `tests/fixtures/qemu_baseline_serial.log` and `tests/fixtures/qemu_exploit_serial.log`.
 
+Additional fixtures tailored for the vulnerable images live in the same directory:
+
+- `qemu_logofail_vulnerable_baseline.log` / `qemu_logofail_vulnerable_crafted.log` – expected serial markers when a crafted BMP (LogoFAIL / CVE-2023-40238) is staged against a vulnerable Insyde image such as the Lenovo IdeaPad Slim 3 LTCN25WW BIOS.
+- `qemu_pkfail_keys_on_disk.log` – expected enumeration of the CERT/CC AMI test Platform Key files on the payload volume.
+
+The corresponding test module is `tests/test_vulnerable_images_qemu.py`. It verifies that `prepare_qemu_repro.sh` accepts the real Lenovo `.fd` plus the crafted BMP, that a FAT volume containing the crafted image and the AMI test keys is enumerated under QEMU (`FS0:`), and that `verify_pkfail.py` still detects the known indicators on the staged key material.
+
 ## License
 
 This project is licensed under the [MIT License](https://github.com/mayday5000/BootFuzz/blob/main/LICENSE). Copyright (c) 2026 Damian Andres Ulanowicz.
