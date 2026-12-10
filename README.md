@@ -2,7 +2,7 @@
 
 Boot Image Analysis, Fuzzing, and Exploitation Lab for Offensive Security Researchers (Capstone, Keystone, Ghidra, QEMU, libAFL, ROPgadget)
 
-BootFuzz is a practical toolkit for Offensive Security Researchers. It takes a UEFI Platform/Firmware image, bootloader, or extracted module and supports the full loop from initial reconnaissance through mutation, known-pattern detection, disassembly, and interactive exploitation attempts.
+BootFuzz is a practical toolkit for Offensive Security Researchers. It takes a UEFI Platform/Firmware image, bootloader, router firmware, or extracted module and supports the full loop from initial reconnaissance (rules, disassembly, Ghidra) through mutation, known-pattern detection, crash analysis, ROP-chain construction, and interactive QEMU exploitation.
 
 Technologies used:
 
@@ -18,11 +18,12 @@ Technologies used:
 
 Boot-stage code runs with high privileges and before most host defenses exist. Successful exploitation at this layer can yield persistence that survives OS reinstalls, Secure Boot bypasses, or early code execution. BootFuzz is built to help a researcher:
 
-- Quickly inspect an unknown boot image extracted from a device.
-- Generate mutated inputs that stress parsers (image loaders, option ROMs, FIT images, PXE buffers, etc.).
-- Match the image against known vulnerability patterns (LogoFAIL-style image parsers, PKfail-style default keys, DXE protocol misuse).
-- Disassemble regions of interest once a faulting location is known.
-- Boot the target under QEMU with an interactive console, GDB, full logging, and the ability to dump guest memory for post-crash analysis.
+- Quickly inspect an unknown boot image or router firmware extracted from a device.
+- Match the image against known vulnerability patterns (LogoFAIL, PKfail, FIT, SMM, option ROM, signature lists).
+- Generate mutated inputs or CVE-class seeds that stress parsers.
+- Disassemble faulting regions (Capstone) or load the image in Ghidra for deeper reversing.
+- Build ROP chains and Secure Boot variable material when a control-flow hijack is available.
+- Boot the target under QEMU with an interactive console, GDB, full logging, and guest-memory dumps.
 
 
 ## Target Architectures
@@ -56,6 +57,7 @@ Architecture is either supplied explicitly (`--arch` / `-a`) or auto-detected fr
 - **Ghidra target reversing / analysis** – `scripts/ghidra_loader.py` is aimed at boot images and extracted modules (the code that parses untrusted input). It auto-detects or accepts an architecture, writes a processor config, and can invoke Ghidra headless when `GHIDRA_HOME` is set. Payload analysis is supported but secondary.
 - **YAML rule scanner** – FwHunt-style matching for LogoFAIL, PKfail, FIT, SMM callout, DXE protocol, option ROM, and signature-list patterns.
 - **Platform Key / PKfail key management and verification** – the `keys/` directory contains the CERT/CC distributed AMI test Platform Key certificates (`AmiTestPk00.p7`–`AmiTestPk03.p7` and related content). `scripts/verify_pkfail.py` performs local string matching for the well-known “DO NOT TRUST” / “AMI Test PK” indicators inside a firmware image or extracted PK variable, and can optionally attempt an online check against Binarly’s pk.fail service. This supports detection and research of CVE-2024-8105 / VU#455367 style default-key issues before or during deeper analysis.
+- **UEFI key / variable material** – `scripts/uefi_key_tool.py` prepares PK, KEK, db, and dbx blobs (wrap an existing cert, emit a placeholder, or copy the built-in AMI test Platform Key). The interactive ROP builder calls it automatically.
 - **ROP payload builder** – `scripts/build_rop_payload.py` combines gadget search, interesting-function discovery (`SetVariable`, `AllocatePool`, …), and final byte-buffer emission for goals such as `setvariable`, `call`, `write_mem`, or `shellcode`.
 - **Exploit helper generator** – PXE injector plus non-PXE branches (LogoFAIL image, FIT, SMM/DXE, bootloader, generic) and ROP chain generation (`--type rop` stages a helper; `scripts/generate_rop.py` searches gadgets via Capstone and optional ROPgadget/ropper, then writes a chain stub).
 - **CVE-tailored payload generator** – reproducible lab inputs when a real fuzzer crash is not yet available.
@@ -100,7 +102,114 @@ Complete flow from boot image through analysis, exploit-helper generation, and l
 
 ![Lab Flow](assets/lab-flow.jpg)
 
-Typical path: obtain image → rule scan → mutate → analyze crash → generate exploit helper → run in QEMU lab.
+Typical path: obtain image → rule scan / Ghidra → mutate → analyze crash → generate exploit helper → optional ROP / key material → run in QEMU lab.
+
+## Common Use Cases Flow
+
+### Unknown router / boot image (no prior knowledge)
+
+```
+router.bin
+    │
+    ▼
+1. Reconnaissance (rules + disassembly + optional Ghidra)
+    │
+    ▼
+2. Mutation / fuzzing (if nothing obvious)
+    │
+    ▼
+3. Crash analysis (Capstone)
+    │
+    ▼
+4. Delivery / exploitation attempt (QEMU lab)
+    │
+    ▼
+5. Optional ROP / key material (only if control-flow hijack)
+```
+
+**1. Reconnaissance**
+```bash
+python3 scripts/rule_scanner.py --rules rules/ router.bin
+python3 scripts/analyze_crash.py --arch mips router.bin --report ./reports/router.md
+python3 scripts/ghidra_loader.py --arch mips router.bin          # optional
+python3 scripts/verify_pkfail.py router.bin                       # if UEFI
+```
+If a rule hits, jump to step 4 with a matching payload. Otherwise continue.
+
+**2. Generate mutants**
+```bash
+python3 scripts/simple_fuzzer.py router.bin -n 200 -o ./mutants
+python3 scripts/simple_fuzzer.py router.bin --afl                  # print external command
+```
+
+**3. Analyze a crash or interesting offset**
+```bash
+python3 scripts/analyze_crash.py --arch mips --offset 0x1234 mutants/mutant_0042.bin --report ./reports/crash.md
+```
+
+**4. Turn the interesting input into a delivery lab**
+```bash
+python3 scripts/generate_exploit.py mutants/mutant_0042.bin --type generic -o ./exploit_lab
+./scripts/prepare_qemu_repro.sh -a mips -o ./qemu_lab router.bin ./exploit_lab/payload.bin
+cd ./qemu_lab && ./run_qemu.sh
+```
+
+**5. Optional ROP / Secure Boot material** (only when you have a control-flow hijack)
+```bash
+python3 scripts/build_rop_payload.py router.bin --arch mips --goal list -o ./rop_out
+python3 scripts/build_rop_payload.py router.bin --goal setvariable --interactive -o ./rop_out
+python3 scripts/uefi_key_tool.py --var PK --placeholder -o ./pk_material.bin
+```
+
+### Other common flows
+
+**You already know the vulnerability class** (LogoFAIL, FIT, PXE, …)
+```bash
+python3 scripts/generate_payload.py --cve logofail-bmp -o logo.bin
+python3 scripts/generate_exploit.py logo.bin --type logofail -o ./lab
+./scripts/prepare_qemu_repro.sh -a x86_64 -o ./qemu router.bin ./lab/logofail.bmp
+```
+
+**Pure reconnaissance**
+```bash
+python3 scripts/rule_scanner.py --rules rules/ router.bin
+python3 scripts/analyze_crash.py --arch mips router.bin --report ./reports/recon.md
+python3 scripts/ghidra_loader.py --arch mips router.bin
+```
+
+**Crash offset from an external fuzzer**
+```bash
+python3 scripts/analyze_crash.py --arch aarch64 --offset 0x1a40 crashing_input.bin --report ./reports/crash.md
+python3 scripts/generate_exploit.py crashing_input.bin --type generic -o ./lab
+./scripts/prepare_qemu_repro.sh -a aarch64 -o ./qemu router.bin ./lab/payload.bin
+```
+
+**Hand-written stub**
+```bash
+python3 scripts/assemble_payload.py --arch riscv64 -i stub.s -o stub.bin
+python3 scripts/generate_exploit.py stub.bin --type bootloader -o ./lab
+```
+
+**PKfail / default Platform Key check**
+```bash
+python3 scripts/verify_pkfail.py router.bin
+python3 scripts/verify_pkfail.py --online router.bin
+python3 scripts/verify_pkfail.py keys/AmiTestPk00.p7
+```
+
+**Full lab with GDB + memory dump** (after any of the above)
+```bash
+cd ./qemu && ./run_qemu.sh
+# another terminal
+gdb -ex "target remote :1234"
+echo 'dump-guest-memory guest.dump' | nc 127.0.0.1 4444
+```
+
+**Rule of thumb**
+- `payload.bin` = the bytes that hit the bug.
+- `generate_exploit` = how to deliver those bytes.
+- `build_rop_payload` / `generate_rop` = how to turn a control-flow hijack into useful actions (only when you need it).
+- `uefi_key_tool` = how to prepare PK/KEK/db/dbx material for a SetVariable-style goal.
 
 ## QEMU Exploitation Environment
 
@@ -405,6 +514,9 @@ BRLY-LOGOFAIL-IMAGE-PARSER: hex_pattern:424d...
 The generated `README_REPRO.md` contains the exact `qemu-system-x86_64` command line.
 
 ## Scripts
+
+See **Common Use Cases Flow** above for end-to-end command sequences (unknown image, known CVE class, external crash, ROP, PKfail, Ghidra, full QEMU lab).
+
 
 ### deploy.sh / deploy.ps1
 
