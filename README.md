@@ -61,6 +61,9 @@ Architecture is either supplied explicitly (`--arch` / `-a`) or auto-detected fr
 - **ROP payload builder** – `scripts/build_rop_payload.py` scans the image for gadget candidates and function-name strings (`SetVariable`, `AllocatePool`, …), then emits a best-effort placeholder buffer for goals such as `setvariable`, `call`, `write_mem`, or `shellcode`. String offsets are not real function pointers.
 - **Exploit helper generator** – PXE injector plus non-PXE branches (LogoFAIL image, FIT, SMM/DXE, bootloader, generic) and ROP chain generation (`--type rop` stages a helper; `scripts/generate_rop.py` searches gadgets via Capstone and optional ROPgadget/ropper, then writes a chain stub).
 - **CVE-tailored payload generator** – reproducible lab inputs when a real fuzzer crash is not yet available.
+- **Flash / ROM splicing** – `scripts/craft_attack_flash.py` writes a payload into a template at a chosen offset.
+- **Firmware Volume scan** – `scripts/ffs_fv_scanner.py` finds `_FVH` signatures and can emit JSON.
+- **GDB symbol helper** – `scripts/gdb_load_symbol.py` prints an `add-symbol-file` line for the QEMU lab.
 - **Idempotent deploy scripts** – install multi-arch QEMU, Capstone, Keystone, and related Platform/Firmware only if missing.
 
 ## Environment & Dependency Installation
@@ -608,7 +611,7 @@ Splices a payload into a flash or ROM template at a chosen offset. Extends the i
 | `template` (positional) | Flash/ROM template |
 | `payload` (positional) | Bytes to splice |
 | `-o` / `--output` | Output path |
-| `--offset` | Hex or decimal offset |
+| `--offset` | Hex or decimal offset (default `0`) |
 
 ```bash
 python3 scripts/craft_attack_flash.py samples/rom_flash/rom1.bin payload.bin -o attack.bin --offset 0x1000
@@ -616,18 +619,31 @@ python3 scripts/craft_attack_flash.py samples/rom_flash/rom1.bin payload.bin -o 
 
 ### ffs_fv_scanner.py
 
-Scans a binary for UEFI Firmware Volume signatures (`_FVH`) and prints candidate offsets. Pass `--json` for a JSON list.
+Scans a binary for UEFI Firmware Volume signatures (`_FVH`) and prints candidate offsets.
+
+| Option | Purpose |
+|--------|---------|
+| `input` (positional) | Firmware image or extracted volume |
+| `--json` | Emit hits as a JSON list instead of text |
 
 ```bash
 python3 scripts/ffs_fv_scanner.py samples/lenovo_ideapad_slim3_15iah8_ltcn25ww_vulnerable.fd
+python3 scripts/ffs_fv_scanner.py --json samples/rom_flash/flash_header.bin
 ```
 
 ### gdb_load_symbol.py
 
 Emits a GDB `add-symbol-file` line for a module at a known base. Paste it into the QEMU GDB session after `target remote`.
 
+| Option | Purpose |
+|--------|---------|
+| `symbol_file` (positional) | ELF or EFI that contains symbols |
+| `--base ADDR` | Load address (hex or decimal, required) |
+
 ```bash
 python3 scripts/gdb_load_symbol.py BmpDecoderDxe.efi --base 0x10000000
+# output:
+# add-symbol-file BmpDecoderDxe.efi 0x10000000
 ```
 
 ### analyze_crash.py

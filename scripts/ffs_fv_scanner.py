@@ -3,9 +3,7 @@
 ffs_fv_scanner.py
 
 Lightweight scanner for UEFI Firmware Volume and FFS file headers.
-Looks for the standard FV signature "_FVH" and reports candidate FV bases
-plus nearby FFS-like headers. Inspired by the idea of GenFds volume layout,
-implemented independently.
+Looks for the standard FV signature "_FVH" and reports candidate offsets.
 
 Usage:
   python3 scripts/ffs_fv_scanner.py firmware.fd
