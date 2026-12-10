@@ -63,6 +63,37 @@ Architecture is either supplied explicitly (`--arch` / `-a`) or auto-detected fr
 - **CVE-tailored payload generator** – reproducible lab inputs when a real fuzzer crash is not yet available.
 - **Idempotent deploy scripts** – install multi-arch QEMU, Capstone, Keystone, and related Platform/Firmware only if missing.
 
+## Environment & Dependency Installation
+
+### Linux
+
+```bash
+./deploy.sh
+```
+
+The script is idempotent. It installs `build-essential`, Python 3, and the Capstone Python package if they are missing.
+
+### Windows
+
+```powershell
+.\deploy.ps1
+```
+
+Requires Python 3 already present. Capstone is installed via `pip` if absent.
+
+### Manual
+
+```bash
+python3 -m pip install --user capstone
+```
+
+## Building and Running Tests
+
+```bash
+make test
+```
+
+
 ## How a Researcher Tests or Exploits a Boot Image
 
 A typical engagement looks like this:
@@ -294,129 +325,6 @@ It supports an optional best-effort online check against Binarly’s pk.fail ser
 The Ghidra loader (`scripts/ghidra_loader.py`) is primarily intended for boot images, Platform/Firmware volumes, and extracted modules (DXE drivers, PEI modules, bootloaders, option ROMs). That is where the parser code lives; analyzing those modules shows the vulnerable functions, data flows, and call sites.
 
 A small crafted payload can also be loaded when you need to inspect the exact bytes that will be fed to a parser, but that is secondary. The loader auto-detects architecture (or accepts `--arch`), writes a processor config, and can invoke Ghidra headless when `GHIDRA_HOME` is set.
-
-## Offensive / Test Parameters
-
-Additional controls useful during testing:
-
-- Analyzer: `--offset`, `--window-before`, `--window-after`, `--report`
-- Fuzzer: `-n` / `--count`, `--intensity`, `--seed-rng` (reproducible mutants), `-o`
-- Rule scanner: `--rules` (file or directory), `--quiet`
-- QEMU preparer: `-o` / `--output`, `-p` / `--port` (GDB), `-m` / `--memory`
-
-These let you focus mutation on high-value parsers (logos, PXE, FIT, signature lists) and control the debugging environment used for exploitation attempts.
-
-## Directory Layout
-
-```
-BootFuzz/
-├── README.md
-├── LICENSE
-├── Makefile
-├── deploy.sh
-├── deploy.ps1
-├── assets/
-│   ├── architecture.jpg
-│   ├── lab-flow.jpg
-│   ├── qemu-exploit-env.jpg
-├── docs/
-├── keys/                          # CERT/CC AMI test Platform Keys
-├── rules/                         # FwHunt-style YAML rules
-├── samples/                       # synthetic + real vulnerable images
-│   └── qemu_disks/
-├── scripts/
-│   ├── analyze_crash.py
-│   ├── assemble_payload.py
-│   ├── build_rop_payload.py       # interactive ROP / SetVariable / call / SMM builder
-│   ├── byte_reader.py
-│   ├── check_qemu_disks.sh
-│   ├── generate_exploit.py
-│   ├── generate_payload.py
-│   ├── generate_qemu_disks.sh
-│   ├── generate_rop.py
-│   ├── ghidra_loader.py
-│   ├── prepare_qemu_repro.sh
-│   ├── rule_scanner.py
-│   ├── simple_fuzzer.py
-│   ├── uefi_key_tool.py           # PK / KEK / db / dbx material
-│   └── verify_pkfail.py
-└── tests/
-```
-
-## Sample Boot Images
-
-The package ships with small synthetic binaries that illustrate the shapes of known vulnerability classes.  
-They are **not** full Platform/Firmware images extracted from real devices. Real vulnerable Platform/Firmware must be obtained separately (see below).
-
-| File | Represents | Notes |
-|------|------------|-------|
-| `lenovo_ideapad_slim3_15iah8_ltcn25ww_vulnerable.fd` | Full Insyde-based UEFI firmware (LogoFAIL / BmpDecoderDxe) | Real IBV image from Lenovo IdeaPad Slim 3 15IAH8, BIOS LTCN25WW (pre-patch). Contains vulnerable BmpDecoderDxe that parses crafted BMP logos. 26 MiB. |
-| `cve-2026-97631-pxe-overflow.bin` | PXECUTE-class oversized PXE option | Synthetic buffer for analyzer / rule tests |
-| `cve-2026-33243-fit-bypass.bin` | FIT `hashed-nodes` verification bypass pattern | Synthetic |
-| `cve-2026-25262-elf-header.bin` | Truncated ELF header (PBL-style) | Synthetic |
-| `good_ovmf_like.bin` | Minimal clean PE-like stub | Negative control |
-
-### Real vulnerable IBV firmware
-
-The package includes one full real-world vulnerable firmware image:
-
-- **File**: `samples/lenovo_ideapad_slim3_15iah8_ltcn25ww_vulnerable.fd`
-- **Origin**: Lenovo IdeaPad Slim 3 15IAH8, BIOS version LTCN25WW (Insyde InsydeH2O)
-- **Vulnerability**: Contains the vulnerable `BmpDecoderDxe` module (BRLY-LOGOFAIL-2023-002 / CVE-2023-40238). Crafted BMP images with negative/zero height or RLE compression trigger out-of-bounds writes during DXE logo parsing.
-- **How obtained**: Public download from Lenovo support (older BIOS packages remain available via predictable URLs such as `https://download.lenovo.com/consumer/mobiles/ltcn25ww.exe`). Extract the `.fd` with 7-Zip.
-- **Usage**: Feed the `.fd` to the rule scanner, analyzer, or QEMU preparer. For full LogoFAIL reproduction, extract `BmpDecoderDxe` with UEFITool, patch the infinite-loop check if needed, and load it under OVMF as described in public PoCs.
-
-### Obtaining additional real vulnerable boot images
-
-1. Clone the relevant open-source tree (EDK II, U-Boot, GRUB2, TF-A).
-2. Check out a commit or tag **immediately before** the fix for the CVE of interest.
-3. Build for a QEMU target (`OvmfPkgX64`, `qemu_arm64`, etc.).
-4. Point BootFuzz’s analyzer, rule scanner, or QEMU preparer at the resulting binary.
-
-See `docs/notable_cves.md` for the mapping between CVEs and upstream projects.
-
-## Notable CVEs
-
-A short catalog of boot-stage vulnerabilities suitable for lab reproduction is maintained in `docs/notable_cves.md`. It covers:
-
-- CVE-2026-97631 (PXECUTE – EDK II PXE driver)
-- CVE-2026-33243 (U-Boot FIT verification bypass)
-- CVE-2026-71972 (U-Boot RLE8 splash screen)
-- CVE-2026-25262 (Qualcomm PBL ELF header)
-- CVE-2020-10713 (BootHole – GRUB2)
-
-The synthetic samples above exercise the analyzer against patterns associated with several of these classes.
-
-## Environment & Dependency Installation
-
-### Linux
-
-```bash
-./deploy.sh
-```
-
-The script is idempotent. It installs `build-essential`, Python 3, and the Capstone Python package if they are missing.
-
-### Windows
-
-```powershell
-.\deploy.ps1
-```
-
-Requires Python 3 already present. Capstone is installed via `pip` if absent.
-
-### Manual
-
-```bash
-python3 -m pip install --user capstone
-```
-
-## Building and Running Tests
-
-```bash
-make test
-```
-
 
 ## Disassembly (Capstone, x86_64)
 
@@ -1111,6 +1019,101 @@ Additional fixtures tailored for the vulnerable images live in the same director
 - `qemu_pkfail_keys_on_disk.log` – expected enumeration of the CERT/CC AMI test Platform Key files on the payload volume.
 
 The corresponding test module is `tests/test_vulnerable_images_qemu.py`. It verifies that `prepare_qemu_repro.sh` accepts the real Lenovo `.fd` plus the crafted BMP, that a FAT volume containing the crafted image and the AMI test keys is enumerated under QEMU (`FS0:`), and that `verify_pkfail.py` still detects the known indicators on the staged key material.
+
+## Directory Layout
+
+```
+BootFuzz/
+├── README.md                      # This document
+├── LICENSE                        # MIT License
+├── Makefile                       # Test runner (make test)
+├── deploy.sh                      # Idempotent Linux environment bootstrap
+├── deploy.ps1                     # Idempotent Windows environment bootstrap
+├── assets/                        # Architecture and flow diagrams
+│   ├── architecture.jpg
+│   ├── lab-flow.jpg
+│   └── qemu-exploit-env.jpg
+├── docs/                          # Additional notes (notable CVEs, etc.)
+│   └── notable_cves.md
+├── keys/                          # CERT/CC AMI test Platform Keys (PKfail)
+│   ├── AmiTestPk00.p7 … AmiTestPk03.p7
+│   ├── Ami-windowspk_content.bin
+│   └── CERTCC_README.md
+├── rules/                         # FwHunt-style YAML vulnerability rules
+├── samples/                       # Synthetic payloads + real vulnerable firmware
+│   ├── lenovo_ideapad_slim3_15iah8_ltcn25ww_vulnerable.fd
+│   ├── logofail_*.bin / pkfail_test_key.bin / …
+│   └── qemu_disks/                # Ready-made FAT volumes and OVMF_VARS
+├── scripts/                       # All analysis, fuzz, exploit, and lab tools
+│   ├── analyze_crash.py           # Capstone windowed disassembly
+│   ├── assemble_payload.py        # Keystone assembler
+│   ├── build_rop_payload.py       # Interactive ROP / SetVariable / call / SMM builder
+│   ├── byte_reader.py             # Bounds-checked reader used by parsers and tests
+│   ├── check_qemu_disks.sh        # Verify ready-made QEMU disks exist
+│   ├── generate_exploit.py        # Turn a payload into a delivery helper
+│   ├── generate_payload.py        # CVE-class seed generator
+│   ├── generate_qemu_disks.sh     # Create FAT volumes and OVMF variable store
+│   ├── generate_rop.py            # Gadget search + chain stub
+│   ├── ghidra_loader.py           # Ghidra headless / processor config
+│   ├── prepare_qemu_repro.sh      # Build interactive QEMU lab
+│   ├── rule_scanner.py            # YAML rule matcher
+│   ├── simple_fuzzer.py           # Mutational fuzzer + AFL++/libAFL hand-off
+│   ├── uefi_key_tool.py           # PK / KEK / db / dbx material builder
+│   └── verify_pkfail.py           # Local + optional online PKfail check
+└── tests/                         # Unit and effectiveness tests
+    ├── fixtures/                  # Expected serial logs and markers
+    ├── test_all.py
+    ├── test_build_rop_payload.py
+    ├── test_effectiveness.py
+    ├── test_keys_and_vulns.py
+    ├── test_qemu_exploit.py
+    ├── test_uefi_key_tool.py
+    └── test_vulnerable_images_qemu.py
+```
+
+## Sample Boot Images
+
+The package ships with small synthetic binaries that illustrate the shapes of known vulnerability classes.  
+They are **not** full Platform/Firmware images extracted from real devices. Real vulnerable Platform/Firmware must be obtained separately (see below).
+
+| File | Represents | Notes |
+|------|------------|-------|
+| `lenovo_ideapad_slim3_15iah8_ltcn25ww_vulnerable.fd` | Full Insyde-based UEFI firmware (LogoFAIL / BmpDecoderDxe) | Real IBV image from Lenovo IdeaPad Slim 3 15IAH8, BIOS LTCN25WW (pre-patch). Contains vulnerable BmpDecoderDxe that parses crafted BMP logos. 26 MiB. |
+| `cve-2026-97631-pxe-overflow.bin` | PXECUTE-class oversized PXE option | Synthetic buffer for analyzer / rule tests |
+| `cve-2026-33243-fit-bypass.bin` | FIT `hashed-nodes` verification bypass pattern | Synthetic |
+| `cve-2026-25262-elf-header.bin` | Truncated ELF header (PBL-style) | Synthetic |
+| `good_ovmf_like.bin` | Minimal clean PE-like stub | Negative control |
+
+### Real vulnerable IBV firmware
+
+The package includes one full real-world vulnerable firmware image:
+
+- **File**: `samples/lenovo_ideapad_slim3_15iah8_ltcn25ww_vulnerable.fd`
+- **Origin**: Lenovo IdeaPad Slim 3 15IAH8, BIOS version LTCN25WW (Insyde InsydeH2O)
+- **Vulnerability**: Contains the vulnerable `BmpDecoderDxe` module (BRLY-LOGOFAIL-2023-002 / CVE-2023-40238). Crafted BMP images with negative/zero height or RLE compression trigger out-of-bounds writes during DXE logo parsing.
+- **How obtained**: Public download from Lenovo support (older BIOS packages remain available via predictable URLs such as `https://download.lenovo.com/consumer/mobiles/ltcn25ww.exe`). Extract the `.fd` with 7-Zip.
+- **Usage**: Feed the `.fd` to the rule scanner, analyzer, or QEMU preparer. For full LogoFAIL reproduction, extract `BmpDecoderDxe` with UEFITool, patch the infinite-loop check if needed, and load it under OVMF as described in public PoCs.
+
+### Obtaining additional real vulnerable boot images
+
+1. Clone the relevant open-source tree (EDK II, U-Boot, GRUB2, TF-A).
+2. Check out a commit or tag **immediately before** the fix for the CVE of interest.
+3. Build for a QEMU target (`OvmfPkgX64`, `qemu_arm64`, etc.).
+4. Point BootFuzz’s analyzer, rule scanner, or QEMU preparer at the resulting binary.
+
+See `docs/notable_cves.md` for the mapping between CVEs and upstream projects.
+
+## Notable CVEs
+
+A short catalog of boot-stage vulnerabilities suitable for lab reproduction is maintained in `docs/notable_cves.md`. It covers:
+
+- CVE-2026-97631 (PXECUTE – EDK II PXE driver)
+- CVE-2026-33243 (U-Boot FIT verification bypass)
+- CVE-2026-71972 (U-Boot RLE8 splash screen)
+- CVE-2026-25262 (Qualcomm PBL ELF header)
+- CVE-2020-10713 (BootHole – GRUB2)
+
+The synthetic samples above exercise the analyzer against patterns associated with several of these classes.
 
 ## License
 
