@@ -449,6 +449,25 @@ External ROP tools worth installing for fuller results:
 
 
 
+
+### scripts/uefi_key_tool.py
+
+Prepares lab material for Secure Boot variables (PK, KEK, db, dbx).  
+It can wrap a certificate you already have, emit a recognizable placeholder, or copy the built-in CERT/CC AMI test Platform Key.
+
+```bash
+# Placeholder test blob
+python3 scripts/uefi_key_tool.py --var PK --placeholder -o ./pk_material.bin
+
+# Wrap your own cert
+python3 scripts/uefi_key_tool.py --var db --input mycert.der -o ./db_material.bin
+
+# Use the built-in AMI test PK
+python3 scripts/uefi_key_tool.py --var PK --use-ami-test-pk -o ./ami_pk.bin
+```
+
+The interactive mode of `build_rop_payload.py` calls this tool automatically when you choose “generate a placeholder” or “use the AMI test key”.
+
 ### scripts/build_rop_payload.py
 
 Higher-level builder that ties gadget search, interesting-function discovery, and final byte-buffer emission together.

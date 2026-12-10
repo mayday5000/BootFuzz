@@ -268,19 +268,54 @@ def _prompt_choice(title: str, options: list[tuple], allow_custom_text: bool = F
 
 
 def interactive_setvariable() -> dict:
-    """Ask the user which variable to set and collect arguments."""
-    name = _prompt_choice("UEFI variable to set:", COMMON_VARIABLES, allow_custom_text=True)
-    guid = _prompt_choice("Vendor GUID:", COMMON_GUIDS, allow_custom_text=True)
+    """Ask the user which variable to set and collect key material."""
+    name = _prompt_choice("UEFI variable to set:", COMMON_VARIABLES, allow_custom_text=True) or "PK"
+
+    # Suggest the usual GUID for this variable
+    suggested = {
+        "PK": COMMON_GUIDS[0],
+        "KEK": COMMON_GUIDS[0],
+        "db": COMMON_GUIDS[1],
+        "dbx": COMMON_GUIDS[1],
+    }.get(name, COMMON_GUIDS[0])
+    print(f"\nSuggested GUID for {name}: {suggested[0]} ({suggested[1]})")
+    guid = _prompt_choice("Vendor GUID (suggested is pre-selected as 1 if you just press Enter later):",
+                          COMMON_GUIDS, allow_custom_text=True) or suggested[0]
+
+    print("\nAttributes control where the variable lives and who can read it.")
+    print("  Most Secure Boot keys use NV|BS|RT (non-volatile, visible at boot and runtime).")
     attr = _prompt_choice("Attributes:", [(hex(a), d) for a, d in COMMON_ATTRS])
+    attributes = int(attr, 16) if isinstance(attr, str) and attr.startswith("0x") else 7
+
+    # Key / cert material
+    print(f"\nMaterial for {name}:")
+    print("  1. I already have a key/cert/.db file")
+    print("  2. Use the built-in AMI test Platform Key (PK only)")
+    print("  3. Generate a placeholder test blob for me")
+    print("  4. Skip (no file)")
     try:
-        data = input("Data (hex or ASCII string, Enter for empty): ").strip()
+        choice = input("Select (1-4): ").strip()
     except EOFError:
-        data = ""
+        choice = "4"
+
+    key_file = None
+    if choice == "1":
+        path = input("Path to your key/cert/.db file: ").strip()
+        if path and Path(path).is_file():
+            key_file = path
+        else:
+            print("[!] File not found, continuing without it")
+    elif choice == "2" and name == "PK":
+        key_file = "USE_AMI_TEST_PK"
+    elif choice == "3":
+        key_file = "GENERATE_PLACEHOLDER"
+
     return {
-        "var_name": name or "PK",
-        "guid": guid or COMMON_GUIDS[0][0],
-        "attributes": int(attr, 16) if isinstance(attr, str) and attr.startswith("0x") else 7,
-        "data": data,
+        "var_name": name,
+        "guid": guid,
+        "attributes": attributes,
+        "data": "",
+        "key_file": key_file,
     }
 
 
@@ -384,11 +419,36 @@ def main() -> int:
     if args.interactive:
         if args.goal == "setvariable":
             info = interactive_setvariable()
+            key_note = ""
+            kf = info.get("key_file")
+            if kf == "GENERATE_PLACEHOLDER" or kf == "USE_AMI_TEST_PK":
+                tool = Path(__file__).parent / "uefi_key_tool.py"
+                out_key = args.output / f"{info['var_name']}_material.bin"
+                cmd = [sys.executable, str(tool), "--var", info["var_name"], "-o", str(out_key)]
+                if kf == "USE_AMI_TEST_PK":
+                    cmd.append("--use-ami-test-pk")
+                else:
+                    cmd.append("--placeholder")
+                subprocess.run(cmd, check=False)
+                if out_key.is_file():
+                    key_note = f"Key material: {out_key}\n"
+                    print(f"[+] Key material written to {out_key}")
+            elif kf and Path(kf).is_file():
+                tool = Path(__file__).parent / "uefi_key_tool.py"
+                out_key = args.output / f"{info['var_name']}_material.bin"
+                subprocess.run(
+                    [sys.executable, str(tool), "--var", info["var_name"],
+                     "--input", kf, "-o", str(out_key)],
+                    check=False,
+                )
+                if out_key.is_file():
+                    key_note = f"Key material (wrapped): {out_key}\n"
+                    print(f"[+] Wrapped key material → {out_key}")
             extra_info = (
                 f"Variable: {info['var_name']}\n"
                 f"GUID: {info['guid']}\n"
                 f"Attributes: 0x{info['attributes']:x}\n"
-                f"Data: {info['data']!r}\n"
+                f"{key_note}"
             )
             print(f"[+] Selected variable: {info['var_name']}")
         elif args.goal == "smm":
