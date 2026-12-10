@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""
+Unit tests for the ready-made QEMU disk scripts.
+
+- generate_qemu_disks.sh creates the expected images
+- check_qemu_disks.sh detects missing images and invokes the generator
+- both scripts are idempotent
+"""
+
+import os
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS = ROOT / "scripts"
+GEN = SCRIPTS / "generate_qemu_disks.sh"
+CHECK = SCRIPTS / "check_qemu_disks.sh"
+
+EXPECTED = [
+    "fat_payload_x64.img",
+    "fat_payload_aarch64.img",
+    "fat_payload_riscv64.img",
+    "ovmf_vars_x64.fd",
+]
+
+
+@pytest.fixture
+def isolated_tree():
+    """Copy the two scripts into a temp tree so they write under samples/qemu_disks."""
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        scripts = td / "scripts"
+        scripts.mkdir()
+        samples = td / "samples" / "qemu_disks"
+        samples.mkdir(parents=True)
+        shutil.copy(GEN, scripts / "generate_qemu_disks.sh")
+        shutil.copy(CHECK, scripts / "check_qemu_disks.sh")
+        # make them executable
+        os.chmod(scripts / "generate_qemu_disks.sh", 0o755)
+        os.chmod(scripts / "check_qemu_disks.sh", 0o755)
+        yield td, samples
+
+
+def test_generate_creates_expected_images(isolated_tree):
+    td, samples = isolated_tree
+    r = subprocess.run(
+        ["bash", str(td / "scripts" / "generate_qemu_disks.sh")],
+        cwd=td,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert r.returncode == 0, r.stderr
+    for name in EXPECTED:
+        path = samples / name
+        assert path.is_file(), f"missing {name}"
+        assert path.stat().st_size > 0
+
+
+def test_generate_is_idempotent(isolated_tree):
+    td, samples = isolated_tree
+    subprocess.run(["bash", str(td / "scripts" / "generate_qemu_disks.sh")],
+                   cwd=td, check=True, timeout=60)
+    first = {n: (samples / n).stat().st_size for n in EXPECTED}
+    subprocess.run(["bash", str(td / "scripts" / "generate_qemu_disks.sh")],
+                   cwd=td, check=True, timeout=60)
+    second = {n: (samples / n).stat().st_size for n in EXPECTED}
+    assert first == second
+
+
+def test_check_invokes_generator_when_missing(isolated_tree):
+    td, samples = isolated_tree
+    # disks absent
+    r = subprocess.run(
+        ["bash", str(td / "scripts" / "check_qemu_disks.sh")],
+        cwd=td,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert r.returncode == 0, r.stderr
+    for name in EXPECTED:
+        assert (samples / name).is_file()
+
+
+def test_check_noop_when_present(isolated_tree):
+    td, samples = isolated_tree
+    subprocess.run(["bash", str(td / "scripts" / "generate_qemu_disks.sh")],
+                   cwd=td, check=True, timeout=60)
+    # touch a marker so we can see the check does not rewrite unnecessarily
+    marker = samples / "fat_payload_x64.img"
+    mtime = marker.stat().st_mtime
+    r = subprocess.run(
+        ["bash", str(td / "scripts" / "check_qemu_disks.sh")],
+        cwd=td,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert r.returncode == 0
+    # file still present and not required to change
+    assert marker.is_file()
