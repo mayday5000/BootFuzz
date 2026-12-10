@@ -217,14 +217,6 @@ echo 'dump-guest-memory guest.dump' | nc 127.0.0.1 4444
 
 The exploit binary (for example a PXE packet injector) runs on the host and delivers input to the boot image executing inside QEMU. Serial console, GDB stub, log file, and memory dump are all available.
 
-## Ghidra Image Analysis
-
-![Ghidra Analysis](assets/ghidra-analysis.jpg)
-
-The Ghidra loader is primarily intended for boot images, Platform/Firmware volumes, and extracted modules (DXE drivers, PEI modules, bootloaders, option ROMs). That is where the parser code lives; analyzing those modules shows the vulnerable functions, data flows, and call sites.
-
-A small crafted payload can also be loaded when you need to inspect the exact bytes that will be fed to a parser, but that is secondary. The loader auto-detects architecture (or accepts `--arch`), writes a processor config, and can invoke Ghidra headless when `GHIDRA_HOME` is set.
-
 ## Core Components
 
 ### Multi-architecture support
@@ -280,6 +272,29 @@ Both paths produce the same kind of file: a binary that `generate_exploit.py` em
 
 `scripts/prepare_qemu_repro.sh` builds a directory with the firmware, your payload, an interactive QEMU launcher (GDB stub + full logging), and instructions for requesting a guest memory dump. This is the environment in which you attempt to turn a crash into a controlled exploitation primitive.
 
+
+### ROP Payload Builder
+
+`scripts/build_rop_payload.py` is the higher-level tool that turns a control-flow hijack into a usable byte buffer.  
+It scans the image for interesting function names (`SetVariable`, `AllocatePool`, `LocateProtocol`, `SmmCommunicate`, …), reuses the Capstone gadget search from `generate_rop.py`, and emits `final_payload.bin` for a chosen goal (`setvariable`, `call`, `write_mem`, `shellcode`, `smm`, or `list`).  
+Pass `--interactive` to have it list common UEFI variables, discovered functions, or SMM targets and let you pick by number. It can also call `uefi_key_tool.py` to prepare PK/KEK/db/dbx material.
+
+### UEFI Key / Variable Tool
+
+`scripts/uefi_key_tool.py` prepares lab material for Secure Boot variables.  
+It wraps an existing certificate or `.db` file into a minimal `EFI_SIGNATURE_LIST`, emits a recognizable placeholder blob, or copies the built-in CERT/CC AMI test Platform Key. The interactive ROP builder invokes it automatically when you choose to generate or use a test key.
+
+### PKfail Verifier
+
+`scripts/verify_pkfail.py` scans a firmware image, extracted PK variable, or certificate for the well-known AMI test Platform Key strings (“DO NOT TRUST”, “AMI Test PK”).  
+It supports an optional best-effort online check against Binarly’s pk.fail service. Use it early in reconnaissance on any UEFI image that may contain a default or test Platform Key.
+
+### Ghidra Image Analysis
+
+The Ghidra loader (`scripts/ghidra_loader.py`) is primarily intended for boot images, Platform/Firmware volumes, and extracted modules (DXE drivers, PEI modules, bootloaders, option ROMs). That is where the parser code lives; analyzing those modules shows the vulnerable functions, data flows, and call sites.
+
+A small crafted payload can also be loaded when you need to inspect the exact bytes that will be fed to a parser, but that is secondary. The loader auto-detects architecture (or accepts `--arch`), writes a processor config, and can invoke Ghidra headless when `GHIDRA_HOME` is set.
+
 ## Offensive / Test Parameters
 
 Additional controls useful during testing:
@@ -304,7 +319,6 @@ BootFuzz/
 │   ├── architecture.jpg
 │   ├── lab-flow.jpg
 │   ├── qemu-exploit-env.jpg
-│   └── ghidra-analysis.jpg
 ├── docs/
 ├── keys/                          # CERT/CC AMI test Platform Keys
 ├── rules/                         # FwHunt-style YAML rules
