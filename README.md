@@ -940,7 +940,6 @@ BootFuzz/
 ├── deploy.ps1                     # Idempotent Windows environment bootstrap
 ├── assets/                        # Architecture and flow diagrams
 │   ├── architecture.jpg
-│   ├── lab-flow.jpg
 │   └── qemu-exploit-env.jpg
 ├── docs/                          # Additional notes (notable CVEs, etc.)
 │   └── notable_cves.md
