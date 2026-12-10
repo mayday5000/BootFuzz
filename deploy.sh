@@ -1,12 +1,37 @@
 #!/usr/bin/env bash
 # deploy.sh
-# Idempotent environment setup for BootFuzz on Linux.
+# Idempotent environment setup for BootFuzz on Linux and macOS.
 # Installs required packages, multi-arch QEMU system emulators, and Python dependencies if missing.
 
 set -euo pipefail
 
 echo "=== BootFuzz deploy.sh ==="
 export PATH="$HOME/.local/bin:$PATH"
+
+# macOS (Homebrew). Linux package managers are handled below.
+if [[ "$(uname -s)" == "Darwin" ]]; then
+    echo "Detected macOS."
+    if ! command -v brew >/dev/null 2>&1; then
+        echo "[!] Homebrew not found. Install it from https://brew.sh then re-run ./deploy.sh"
+        echo "    Manual: python3 -m pip install --user capstone keystone-engine pyyaml"
+        exit 1
+    fi
+    echo "Installing QEMU and build tools via Homebrew (idempotent)..."
+    brew list qemu >/dev/null 2>&1 || brew install qemu
+    brew list python@3.12 >/dev/null 2>&1 || brew list python@3.11 >/dev/null 2>&1 || brew install python@3.12 || true
+    # Capstone / Keystone / PyYAML
+    python3 -c "import capstone" 2>/dev/null || python3 -m pip install --user capstone
+    python3 -c "import keystone" 2>/dev/null || python3 -m pip install --user keystone-engine
+    python3 -c "import yaml" 2>/dev/null || python3 -m pip install --user pyyaml
+    python3 -c "import pwn" 2>/dev/null || python3 -m pip install --user pwntools || true
+    command -v ROPgadget >/dev/null 2>&1 || python3 -m pip install --user ROPgadget || true
+    command -v ropper >/dev/null 2>&1 || python3 -m pip install --user ropper || true
+    chmod +x scripts/*.sh scripts/*.py 2>/dev/null || true
+    echo ""
+    echo "macOS environment ready (Homebrew qemu + pip Python deps)."
+    echo "Run tests with: make test"
+    exit 0
+fi
 
 # Detect package manager
 if command -v apt-get >/dev/null 2>&1; then

@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # check_qemu_disks.sh
 # Check for ready-made QEMU disk images. If missing, invoke the generator.
 # Idempotent. Intended to be called from prepare_qemu_repro.sh or deploy.

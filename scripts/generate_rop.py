@@ -20,7 +20,15 @@ import sys
 from pathlib import Path
 
 try:
-    from capstone import Cs, CS_ARCH_X86, CS_MODE_64, CS_MODE_32, CS_ARCH_ARM64, CS_MODE_ARM
+    from capstone import Cs
+    from capstone import CS_ARCH_X86, CS_MODE_64, CS_MODE_32
+    from capstone import CS_ARCH_ARM64, CS_ARCH_ARM, CS_MODE_ARM, CS_MODE_THUMB
+    from capstone import CS_ARCH_MIPS, CS_MODE_MIPS32, CS_MODE_MIPS64
+    from capstone import CS_MODE_BIG_ENDIAN, CS_MODE_LITTLE_ENDIAN
+    from capstone import CS_ARCH_PPC
+    from capstone import CS_ARCH_RISCV, CS_MODE_RISCV64, CS_MODE_RISCV32
+    from capstone import CS_ARCH_SPARC
+    from capstone import CS_ARCH_SH, CS_MODE_SH4
 except ImportError:
     print("error: Capstone is required", file=sys.stderr)
     sys.exit(1)
@@ -30,6 +38,18 @@ ARCH_CS = {
     "x86_64": (CS_ARCH_X86, CS_MODE_64),
     "i386": (CS_ARCH_X86, CS_MODE_32),
     "aarch64": (CS_ARCH_ARM64, CS_MODE_ARM),
+    "arm": (CS_ARCH_ARM, CS_MODE_ARM),
+    "thumb": (CS_ARCH_ARM, CS_MODE_THUMB),
+    "mips": (CS_ARCH_MIPS, CS_MODE_MIPS32 + CS_MODE_BIG_ENDIAN),
+    "mipsel": (CS_ARCH_MIPS, CS_MODE_MIPS32 + CS_MODE_LITTLE_ENDIAN),
+    "mips64": (CS_ARCH_MIPS, CS_MODE_MIPS64 + CS_MODE_BIG_ENDIAN),
+    "mips64el": (CS_ARCH_MIPS, CS_MODE_MIPS64 + CS_MODE_LITTLE_ENDIAN),
+    "ppc": (CS_ARCH_PPC, CS_MODE_32 + CS_MODE_BIG_ENDIAN),
+    "ppc64": (CS_ARCH_PPC, CS_MODE_64 + CS_MODE_BIG_ENDIAN),
+    "riscv32": (CS_ARCH_RISCV, CS_MODE_RISCV32),
+    "riscv64": (CS_ARCH_RISCV, CS_MODE_RISCV64),
+    "sparc": (CS_ARCH_SPARC, CS_MODE_BIG_ENDIAN),
+    "sh4": (CS_ARCH_SH, CS_MODE_SH4),
 }
 
 

@@ -81,10 +81,18 @@ The script is idempotent. It installs `build-essential`, Python 3, and the Capst
 
 Requires Python 3 already present. Capstone is installed via `pip` if absent.
 
+### macOS
+
+```bash
+./deploy.sh
+```
+
+Requires [Homebrew](https://brew.sh). The script installs QEMU via `brew` and Capstone, Keystone, and PyYAML via `pip` if they are missing. Idempotent.
+
 ### Manual
 
 ```bash
-python3 -m pip install --user capstone
+python3 -m pip install --user capstone keystone-engine pyyaml
 ```
 
 ## Building and Running Tests
@@ -347,10 +355,18 @@ Idempotent environment bootstrap. Run once per machine.
 |--------|--------------------------------------|
 | `deploy.sh` (Linux) | build-essential, Python 3, Capstone, Keystone, multi-arch QEMU, ROP tools (ROPgadget, ropper, pwntools) |
 | `deploy.ps1` (Windows) | Capstone / Keystone via pip (Python 3 must already be present) |
+| `deploy.sh` (macOS) | Homebrew `qemu`, then Capstone / Keystone / PyYAML / ROP tools via pip |
 
 No flags. Safe to re-run.
 
 ### verify_pkfail.py
+
+| Option | Purpose |
+|--------|---------|
+| `target` (positional) | Firmware image, PK dump, or certificate |
+| `--online` | Best-effort upload to pk.fail (not an official client) |
+| `--keys DIR` | Directory of AmiTestPk*.p7 for the reference list (default `keys`) |
+
 
 Local verification of Platform Key material for PKfail (CVE-2024-8105 / VU#455367).  
 Scans a firmware image, extracted PK variable, or certificate file for the well-known AMI test Platform Key subject strings (“DO NOT TRUST”, “AMI Test PK”).  
@@ -416,6 +432,20 @@ python3 scripts/uefi_key_tool.py --var PK --use-ami-test-pk -o ./ami_pk.bin
 The interactive mode of `build_rop_payload.py` calls this tool automatically when you choose “generate a placeholder” or “use the AMI test key”.
 
 ### build_rop_payload.py
+
+| Option | Purpose |
+|--------|---------|
+| `module` (positional) | Boot image to scan |
+| `--arch ARCH` | Architecture (default `x86_64`; same set as `generate_rop.py`) |
+| `--goal GOAL` | `list`, `setvariable`, `call`, `write_mem`, `shellcode`, `smm` |
+| `--interactive` | Prompt for variable / function / SMM choices |
+| `--call-target ADDR` | Address for `--goal call` (hex or decimal) |
+| `--write-addr ADDR` | Address for `--goal write_mem` |
+| `--write-value VAL` | Value for `--goal write_mem` |
+| `--shellcode FILE` | Bytes to append (required for a useful `shellcode` goal) |
+| `--limit N` | Max gadgets to consider |
+| `-o DIR` | Output directory |
+
 
 Higher-level builder that ties gadget search, interesting-function discovery, and final byte-buffer emission together.
 
@@ -526,6 +556,31 @@ Loads a boot image or extracted module into a Ghidra-ready config. Primary targe
 | `GHIDRA_HOME` | Environment variable; if set, headless analyzeHeadless is invoked |
 
 Examples follow below.
+
+
+### assemble_payload.py
+
+Turns textual assembly into a binary payload with Keystone.
+
+| Option | Purpose |
+|--------|---------|
+| `-i` / `--input FILE` | Assembly source |
+| `-o` / `--output FILE` | Output binary |
+| `--arch ARCH` | Target architecture |
+
+```bash
+python3 scripts/assemble_payload.py --arch riscv64 -i stub.s -o stub.bin
+```
+
+### check_qemu_disks.sh / generate_qemu_disks.sh
+
+`check_qemu_disks.sh` verifies ready-made images under `samples/qemu_disks/` and calls `generate_qemu_disks.sh` if any are missing.  
+`generate_qemu_disks.sh` creates 16 MiB FAT payload images (x64, aarch64, riscv64) and a 4 MiB `ovmf_vars_x64.fd` placeholder. Both are idempotent. `prepare_qemu_repro.sh` invokes the checker.
+
+```bash
+bash scripts/check_qemu_disks.sh
+bash scripts/generate_qemu_disks.sh
+```
 
 ### analyze_crash.py
 
@@ -647,6 +702,11 @@ python3 scripts/rule_scanner.py --rules rules/ samples/good_ovmf_like.bin
 ```
 
 ### generate_payload.py
+
+Creates a CVE-class or lab-class `payload.bin`. Only use it when you already know the class.
+
+Classes: `pxe`, `logofail-bmp`, `logofail-png`, `fit`, `elf`, `siglist`, `smm`, `option-rom`, `pkfail`, `bootloader`, `rop-stub`, `stack-pivot`.
+
 
 Creates a CVE-tailored payload.bin for lab use.
 

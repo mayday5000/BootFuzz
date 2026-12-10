@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # generate_qemu_disks.sh
 # Generate minimal ready-made QEMU disks (empty FAT images and a placeholder OVMF_VARS)
 # when pre-built images are not present. Uses qemu-img and mtools if available;
