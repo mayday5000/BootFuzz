@@ -1,0 +1,11 @@
+BRLY-MBR-BOOTKIT:
+  meta:
+    author: BootFuzz (inspired by public bootkit research, e.g. x86byte/TinyXPB, Satana-Bootkit)
+    name: BRLY-MBR-BOOTKIT
+    description: Heuristic for MBR boot-sector signatures and common bootkit markers
+    namespace: vulnerabilities
+  hex_strings:
+    - 55AA                  # boot signature at end of sector (also matched anywhere)
+    - EB3C90                # common jump + NOP OEM start
+  wide_strings:
+    - utf16le: BOOTKIT

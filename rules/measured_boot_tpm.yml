@@ -1,0 +1,12 @@
+BRLY-MEASURED-BOOT-TPM:
+  meta:
+    author: BootFuzz
+    name: BRLY-MEASURED-BOOT-TPM
+    description: Heuristic for measured-boot / TPM event-log markers
+    namespace: vulnerabilities
+  wide_strings:
+    - utf16le: TCG
+    - utf16le: EV_EFI
+  hex_strings:
+    - 545347204556454E54    # "TCG EVENT" style
+    - 45565F4546495F         # "EV_EFI_"

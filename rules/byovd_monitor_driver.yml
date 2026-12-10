@@ -1,0 +1,14 @@
+BRLY-BYOVD-MONITOR-DRIVER:
+  meta:
+    author: BootFuzz (inspired by public BYOVD research, e.g. sai2fast/Vulnerable-Monitors)
+    name: BRLY-BYOVD-MONITOR-DRIVER
+    description: Heuristic for known vulnerable hardware-monitor drivers used as BYOVD primitives
+    namespace: vulnerabilities
+  wide_strings:
+    - utf16le: SIVX64
+    - utf16le: ASTRA64
+    - utf16le: ArgusMonitor
+  hex_strings:
+    - 534956583634          # "SIVX64"
+    - 41535452413634        # "ASTRA64"
+    - 41726775734D6F6E69746F72  # "ArgusMonitor"

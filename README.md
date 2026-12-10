@@ -919,6 +919,10 @@ Each YAML rule in `rules/` matches volume GUIDs, UTF-16LE strings, or hex patter
 | `dxe_protocol_misuse.yml` | LocateProtocol / HandleProtocol strings and an HII protocol GUID | DXE protocol misuse patterns seen in several Binarly advisories (for example BRLY-2022-001). |
 | `option_rom_overflow.yml` | Option ROM signature (55 AA) and PXE strings | Legacy option-ROM and PXE option buffer handling issues, including a PXE ICMP overflow pattern (synthetic lab stand-in CVE-2026-97631; not an assigned CVE). |
 | `signature_list_truncated.yml` | Truncated EFI_SIGNATURE_LIST markers | Malformed signature list parsing (related to Secure Boot variable handling). |
+| `byovd_monitor_driver.yml` | SIVX64 / ASTRA64 / ArgusMonitor | Public BYOVD hardware-monitor drivers (starred research). |
+| `mbr_bootkit.yml` | 55 AA boot signature, BOOTKIT OEM | MBR bootkit class (public bootkit research). |
+| `hypervisor_svm_vmx.yml` | VMRUN / VMXON / VMMCALL | AMD-V/SVM or Intel VT-x strings. |
+| `measured_boot_tpm.yml` | TCG / EV_EFI | Measured-boot event-log markers. |
 
 Run the scanner against any binary:
 
@@ -943,6 +947,11 @@ Synthetic binaries and one real vulnerable firmware image. Use them as fuzzer se
 | `pkfail_test_key.bin` | PKfail | “DO NOT TRUST” / AMI test PK strings |
 | `siglist_truncated.bin` | Signature list | Short EFI_SIGNATURE_LIST |
 | `bootloader_grub_fragment.bin` | Bootloader | GRUB-style fragment |
+| `byovd_monitor_marker.bin` | BYOVD | SIVX64 / ASTRA64 / ArgusMonitor strings |
+| `mbr_bootkit_sector.bin` | MBR bootkit | 512-byte sector with 55 AA and BOOTKIT OEM |
+| `hypervisor_svm_vmx.bin` | Hypervisor | VMRUN / VMXON / VMMCALL markers |
+| `measured_boot_tpm.bin` | Measured boot | TCG event-log style strings |
+| `byovd/*.sys` | BYOVD drivers | Public research copies from sai2fast/Vulnerable-Monitors |
 | `lenovo_ideapad_slim3_15iah8_ltcn25ww_vulnerable.fd` | Real LogoFAIL | Insyde BIOS LTCN25WW with vulnerable BmpDecoderDxe (CVE-2023-40238) |
 
 **Quick examples**

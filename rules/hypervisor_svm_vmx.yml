@@ -1,0 +1,13 @@
+BRLY-HYPERVISOR-SVM-VMX:
+  meta:
+    author: BootFuzz (inspired by public hypervisor research, e.g. x86byte/memhv, V01D-NULL/hypervisor)
+    name: BRLY-HYPERVISOR-SVM-VMX
+    description: Heuristic for AMD-V/SVM or Intel VT-x strings in a boot or hypervisor image
+    namespace: vulnerabilities
+  wide_strings:
+    - utf16le: VMRUN
+    - utf16le: VMXON
+  hex_strings:
+    - 564D52554E            # "VMRUN"
+    - 564D584F4E            # "VMXON"
+    - 0F01D9                # VMMCALL opcode (common SVM sequence)
