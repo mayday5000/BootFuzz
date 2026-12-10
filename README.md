@@ -192,8 +192,9 @@ If a rule hits, jump to step 4 with a matching payload. Otherwise continue.
 **2. Generate mutants**
 ```bash
 python3 scripts/simple_fuzzer.py router.bin -n 200 -o ./mutants
-python3 scripts/simple_fuzzer.py router.bin --afl --afl-seconds 60
+python3 scripts/simple_fuzzer.py router.bin --afl --afl-seconds 60          # instrumented (default)
 python3 scripts/simple_fuzzer.py router.bin --afl --afl-mode qemu --afl-seconds 60
+python3 scripts/simple_fuzzer.py router.bin --afl --afl-mode dumb --afl-seconds 30
 ```
 
 **3. Analyze a crash or interesting offset**
@@ -290,7 +291,7 @@ The analyzer, assembler, Ghidra loader, and QEMU lab accept an architecture para
 
 ### Mutational Fuzzer
 
-`scripts/simple_fuzzer.py` creates simple mutated copies of a seed. `--afl` launches AFL++ in dumb mode against `scripts/afl_harness.py` when `afl-fuzz` is installed. Full options are in **Tools and Options Reference**.
+`scripts/simple_fuzzer.py` creates mutated copies of a seed. `--afl` launches AFL++ in compiler-instrumentation mode by default (`--afl-mode qemu` for QEMU mode, `--afl-mode dumb` for crash-only). Full options are in **Tools and Options Reference**.
 
 ### Rule Scanner
 
@@ -831,6 +832,30 @@ High-intensity stress of a logo-style buffer:
 python3 scripts/simple_fuzzer.py samples/cve-2026-97631-pxe-overflow.bin -n 10 --intensity 0.15 -o ./mutants_heavy
 ```
 
+AFL++ (compiler instrumentation is the default):
+```bash
+./deploy.sh
+bash scripts/build_afl_harness.sh
+python3 scripts/simple_fuzzer.py firmware.fd --afl --afl-seconds 120
+```
+```
+[*] AFL++ mode: instrumented
+[*] AFL++: afl-fuzz -i ./mutants/afl_in -o ./mutants/afl_out -t 1000 -V 120 -- scripts/afl_fv_harness @@
+[+] Starting afl-fuzz (instrumented) for 120s
+```
+
+QEMU mode (no rebuild; needs `afl-qemu-trace`):
+```bash
+python3 scripts/simple_fuzzer.py firmware.fd --afl --afl-mode qemu --afl-seconds 120
+```
+
+Crash-only, no coverage:
+```bash
+python3 scripts/simple_fuzzer.py firmware.fd --afl --afl-mode dumb --afl-seconds 30
+```
+
+If the requested mode's toolchain is missing, the script falls back and prints which mode it used. `--afl-target` replaces the harness. `--libafl` launches `libafl-fuzz` only when that binary is on `PATH`.
+
 ### rule_scanner.py
 
 Matches a binary against FwHunt-style YAML rules (LogoFAIL, PKfail, custom patterns).
@@ -1155,7 +1180,7 @@ Installed by `deploy.sh` / `deploy.ps1` when missing (see **Environment & Depend
 - Multi-arch QEMU system emulators
 - ROP tools: ROPgadget, ropper, pwntools (exrop optional)
 
-Optional and not installed by deploy: AFL++ / Qiling for coverage-guided fuzzing of real modules.
+`./deploy.sh` installs AFL++ when the package manager has it, and builds the instrumented harness with `scripts/build_afl_harness.sh`.
 
 
 ## Directory Layout
@@ -1201,7 +1226,7 @@ BootFuzz/
 │   ├── ghidra_loader.py           # Ghidra headless / processor config
 │   ├── prepare_qemu_repro.sh      # Build interactive QEMU lab
 │   ├── rule_scanner.py            # YAML rule matcher
-│   ├── simple_fuzzer.py           # Mutational fuzzer + AFL++/libAFL hand-off
+│   ├── simple_fuzzer.py           # Mutants plus AFL++ (instrumented / QEMU / dumb)
 │   ├── uefi_image.py              # IFD, PE/TE, UI names, NVRAM helpers
 │   ├── uefi_extract.py            # Optional UEFIExtract hand-off
 │   ├── binwalk_handoff.py         # Optional binwalk first pass
