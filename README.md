@@ -13,7 +13,8 @@ Technologies used:
 - **libAFL / AFL++ hand-off** — `scripts/simple_fuzzer.py` generates simple mutants only; `--afl` / `--libafl` print a command for an external harness (BootFuzz does not link against libAFL or AFL++)
 - **ROP tools** — ROPgadget, ropper, pwntools, and optional exrop for gadget search and chain generation
 - **FwHunt-style YAML rules** for matching LogoFAIL, PKfail, FIT, SMM, DXE, and related patterns
-- **PI Firmware Volume / FFS walker** (`scripts/ffs_fv_scanner.py`) for listing and extracting modules from a volume
+- **PI Firmware Volume / FFS walker** (`scripts/ffs_fv_scanner.py`) for listing, checksums, nested decompress, and module extraction
+- **SPI / image helpers** (`scripts/uefi_image.py`) for Intel Flash Descriptor regions, PE32/TE headers, UI names, and VSS/NVAR Secure Boot variables
 - **UEFIExtract / Binwalk hand-off** — optional external tools for decompressed PE32 extraction and mixed-blob carving
 
 ## Purpose
@@ -21,7 +22,8 @@ Technologies used:
 Boot-stage code runs with high privileges and before most host defenses exist. Successful exploitation at this layer can yield persistence that survives OS reinstalls, Secure Boot bypasses, or early code execution. BootFuzz is built to help a researcher:
 
 - Quickly inspect an unknown boot image or router firmware extracted from a device.
-- Walk Firmware Volumes, list FFS files, and extract module bodies into a directory for the other tools.
+- Walk Firmware Volumes, check FV/FFS checksums, decompress nested sections, and extract module bodies (including PE32/TE) into a directory for the other tools.
+- Map an Intel SPI flash descriptor and pull Secure Boot variables (`PK`, `KEK`, `db`, `dbx`) out of a VSS or NVAR store.
 - Match the image (or an extracted module directory) against known vulnerability patterns (LogoFAIL, PKfail, FIT, SMM, option ROM, signature lists).
 - Generate mutated inputs or CVE-class seeds that stress parsers.
 - Disassemble faulting regions (Capstone) or load the image in Ghidra for deeper reversing.
@@ -65,9 +67,10 @@ Architecture is either supplied explicitly (`--arch` / `-a`) or auto-detected fr
 - **Exploit helper generator** – PXE injector plus non-PXE branches (LogoFAIL image, FIT, SMM/DXE, bootloader, generic) and ROP chain generation (`--type rop` stages a helper; `scripts/generate_rop.py` searches gadgets via Capstone and optional ROPgadget/ropper, then writes a chain stub).
 - **CVE-tailored payload generator** – reproducible lab inputs when a real fuzzer crash is not yet available.
 - **Flash / ROM splicing** – `scripts/craft_attack_flash.py` writes a payload into a template at a chosen offset.
-- **Module extraction** – `ffs_fv_scanner.py --interactive` lists FFS files by number and writes bodies into `<image>_modules`. `uefi_extract.py` hands the image to UEFIExtract when it is installed. `binwalk_handoff.py` is the first pass for mixed blobs.
+- **Module extraction** – `ffs_fv_scanner.py --interactive` lists FFS files by number and writes bodies into `<image>_modules`, including a recovered PE32/TE section. `uefi_extract.py` hands the image to UEFIExtract when it is installed. `binwalk_handoff.py` is the first pass for mixed blobs.
 - **Section decompression** – LZMA, EFI/Tiano, and Brotli GUID-defined sections are decoded when the codec is available.
-- **Firmware Volume walk** – `scripts/ffs_fv_scanner.py` parses PI FV headers and walks FFS files (and sections with `--sections`).
+- **Firmware Volume walk** – `scripts/ffs_fv_scanner.py` parses PI FV headers, checks the FV and FFS checksums, walks FFS files and sections, decompresses LZMA/Tiano/EFI/Brotli, and walks the plain bytes again.
+- **SPI and NVRAM** – `--ifd` lists Intel Flash Descriptor regions. `--nvram` finds VSS/NVAR stores and flags Secure Boot variables. `--guids` adds names from a CSV.
 - **GDB symbol helper** – `scripts/gdb_load_symbol.py` prints an `add-symbol-file` line for the QEMU lab.
 - **Idempotent deploy scripts** – install multi-arch QEMU, Capstone, Keystone, and related Platform/Firmware only if missing.
 
@@ -149,6 +152,7 @@ Complete flow from boot image through analysis, exploit-helper generation, and l
 
 | Goal | Tool |
 |------|------|
+| Unknown SPI / UEFI image | `ffs_fv_scanner.py` (`--ifd`, `--nvram`, `--sections`) then `rule_scanner.py` |
 | Unknown image / pure investigation | `rule_scanner.py` + `analyze_crash.py` + `simple_fuzzer.py` |
 | Already know the vulnerability class | `generate_payload.py --cve …` |
 | Have a payload, need to deliver it | `generate_exploit.py` |
@@ -161,7 +165,7 @@ Complete flow from boot image through analysis, exploit-helper generation, and l
 router.bin
     │
     ▼
-1. Reconnaissance (rules + disassembly + optional Ghidra)
+1. Volume walk (IFD, NVRAM, FFS extract) then reconnaissance (rules + disassembly + optional Ghidra)
     │
     ▼
 2. Mutation / fuzzing (if nothing obvious)
@@ -643,13 +647,18 @@ Walks UEFI Firmware Volumes and the FFS files inside them. It parses the PI Firm
 Listing:
 
 ```text
-    1. RAW                         0x20  @ 0x48  12345678-1234-5678-1234-56789abcdef0
+[+] FV @ 0x0  length=0x100000  header=0x48  rev=2  hdr_cksum=ok  fs=8c8ce578-…
+    1. DRIVER                    0x1a40  @ 0x48  12345678-…  PE32 x64
+        SEC GUID_DEFINED          0x19f0  LZMA  plain=0x8000  nested=3
 [+] 1 FFS file(s) across 1 volume(s)
 ```
+
+A file with a failing header or data checksum is marked `[BAD_CKSUM]`. Deleted files stay hidden unless `--include-deleted` is set.
 
 Extract:
 
 ```bash
+python3 scripts/ffs_fv_scanner.py --ifd --nvram --sections firmware.fd
 python3 scripts/ffs_fv_scanner.py --extract 1 -o ./fw_modules firmware.fd
 # [+] Wrote ./fw_modules/001_RAW_12345678.bin (8 bytes)
 ```
