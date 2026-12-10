@@ -28,17 +28,33 @@ def test_craft_attack_flash_splices():
         assert data[:0x10] == b"A" * 16
 
 
-def test_ffs_scanner_finds_fvh():
+def test_ffs_scanner_walks_volume():
+    import struct
+    import uuid
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
+        name = uuid.UUID("12345678-1234-5678-1234-56789abcdef0").bytes_le
+        section = bytes((8, 0, 0, 0x19)) + b"DATA"
+        ffs_size = 24 + len(section)
+        ffs = name + struct.pack("<H", 0) + bytes([0x01, 0x00]) + bytes((ffs_size, 0, 0)) + bytes([0xF8]) + section
+        header_len = 0x48
+        fv_len = header_len + len(ffs)
+        header = bytearray(header_len)
+        header[0x10:0x20] = uuid.UUID("8c8ce578-8a3d-4f1c-9935-896185c32dd3").bytes_le
+        struct.pack_into("<Q", header, 0x20, fv_len)
+        header[0x28:0x2C] = b"_FVH"
+        struct.pack_into("<H", header, 0x30, header_len)
+        header[0x37] = 2
+        struct.pack_into("<II", header, 0x40, 0, 0)
         blob = td / "fw.bin"
-        blob.write_bytes(b"\x00" * 16 + b"_FVH" + b"\x00" * 8)
+        blob.write_bytes(bytes(header) + ffs)
         r = subprocess.run(
-            [sys.executable, str(SCRIPTS / "ffs_fv_scanner.py"), str(blob)],
+            [sys.executable, str(SCRIPTS / "ffs_fv_scanner.py"), "--sections", "--json", str(blob)],
             capture_output=True, text=True,
         )
-        assert r.returncode == 0
-        assert "_FVH" in r.stdout
+        assert r.returncode == 0, r.stderr
+        assert "12345678-1234-5678-1234-56789abcdef0" in r.stdout
+        assert "RAW" in r.stdout
 
 
 def test_gdb_load_symbol_emits_command():
@@ -95,7 +111,7 @@ def test_ffs_json_and_no_hits():
             capture_output=True, text=True,
         )
         assert r.returncode == 0
-        assert "fv_signatures" in r.stdout
+        assert "volumes" in r.stdout
         assert "[]" in r.stdout
 
 

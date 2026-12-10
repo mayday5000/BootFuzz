@@ -86,10 +86,10 @@ def build_parser() -> argparse.ArgumentParser:
         epilog="""
 Examples:
   # Scan a sample against all rules in the rules/ directory
-  python3 src/rule_scanner.py --rules rules/ samples/known_issue_pxe_overflow.bin
+  python3 scripts/rule_scanner.py --rules rules/ samples/known_issue_pxe_overflow.bin
 
   # Scan with a single rule file
-  python3 src/rule_scanner.py --rules rules/logofail_image_parser.yml samples/good_ovmf_like.bin
+  python3 scripts/rule_scanner.py --rules rules/logofail_image_parser.yml samples/good_ovmf_like.bin
 
 Input:
   Binary file + YAML rule file or directory.

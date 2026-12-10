@@ -62,7 +62,7 @@ Architecture is either supplied explicitly (`--arch` / `-a`) or auto-detected fr
 - **Exploit helper generator** – PXE injector plus non-PXE branches (LogoFAIL image, FIT, SMM/DXE, bootloader, generic) and ROP chain generation (`--type rop` stages a helper; `scripts/generate_rop.py` searches gadgets via Capstone and optional ROPgadget/ropper, then writes a chain stub).
 - **CVE-tailored payload generator** – reproducible lab inputs when a real fuzzer crash is not yet available.
 - **Flash / ROM splicing** – `scripts/craft_attack_flash.py` writes a payload into a template at a chosen offset.
-- **Firmware Volume scan** – `scripts/ffs_fv_scanner.py` finds `_FVH` signatures and can emit JSON.
+- **Firmware Volume walk** – `scripts/ffs_fv_scanner.py` parses PI FV headers and walks FFS files (and sections with `--sections`).
 - **GDB symbol helper** – `scripts/gdb_load_symbol.py` prints an `add-symbol-file` line for the QEMU lab.
 - **Idempotent deploy scripts** – install multi-arch QEMU, Capstone, Keystone, and related Platform/Firmware only if missing.
 
@@ -619,16 +619,17 @@ python3 scripts/craft_attack_flash.py samples/rom_flash/rom1.bin payload.bin -o 
 
 ### ffs_fv_scanner.py
 
-Scans a binary for UEFI Firmware Volume signatures (`_FVH`) and prints candidate offsets.
+Walks UEFI Firmware Volumes and the FFS files inside them. It parses the PI Firmware Volume header (`_FVH`, length, block map, optional extended header), then walks 8-byte-aligned `EFI_FFS_FILE_HEADER` / `EFI_FFS_FILE_HEADER2` entries. With `--sections` it also walks `EFI_COMMON_SECTION_HEADER` entries inside each file. Truncated or corrupt entries are reported and skipped.
 
 | Option | Purpose |
 |--------|---------|
 | `input` (positional) | Firmware image or extracted volume |
-| `--json` | Emit hits as a JSON list instead of text |
+| `--json` | Emit the volume/file/section tree as JSON |
+| `--sections` | Also walk section headers inside each FFS file |
 
 ```bash
 python3 scripts/ffs_fv_scanner.py samples/lenovo_ideapad_slim3_15iah8_ltcn25ww_vulnerable.fd
-python3 scripts/ffs_fv_scanner.py --json samples/rom_flash/flash_header.bin
+python3 scripts/ffs_fv_scanner.py --sections --json samples/lenovo_ideapad_slim3_15iah8_ltcn25ww_vulnerable.fd
 ```
 
 ### gdb_load_symbol.py
@@ -1013,7 +1014,6 @@ Synthetic binaries and one real vulnerable firmware image. Use them as fuzzer se
 | `rom_flash/rom1.bin` … `rom3.bin` | ROM | 1 MiB ROM images |
 | `rom_flash/bl31.bin`, `bl32.bin`, `bl33.bin` | ATF stages | ARM Trusted Firmware style stages |
 | `rom_flash/flash_header.bin` | Flash header | First 256 KiB of a flash image |
-| `shellcode_templates/*.s` | Shellcode stubs | Minimal `.s` for `assemble_payload.py` |
 | `lenovo_ideapad_slim3_15iah8_ltcn25ww_vulnerable.fd` | Real LogoFAIL | Insyde BIOS LTCN25WW with vulnerable BmpDecoderDxe (CVE-2023-40238) |
 
 **Quick examples**
@@ -1080,7 +1080,8 @@ BootFuzz/
 │   ├── lenovo_ideapad_slim3_15iah8_ltcn25ww_vulnerable.fd
 │   ├── logofail_*.bin / pkfail_test_key.bin / …
 │   ├── qemu_disks/                # Ready-made FAT volumes and OVMF_VARS
-│   └── rom_flash/                 # ROM images, ATF stages, flash header
+│   ├── rom_flash/                 # ROM images, ATF stages, flash header
+│   └── byovd/                     # Public BYOVD hardware-monitor drivers
 ├── scripts/                       # All analysis, fuzz, exploit, and lab tools
 │   ├── analyze_crash.py           # Capstone windowed disassembly
 │   ├── assemble_payload.py        # Keystone assembler
