@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/boot_fuzz_logo.jpg" alt="BootFuzz" width="180">
+  <img src="assets/boot_fuzz_logo.jpg" alt="BootFuzz" width="320">
 </p>
 
 # BootFuzz
