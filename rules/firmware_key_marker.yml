@@ -1,0 +1,11 @@
+BRLY-FIRMWARE-KEY-MARKER:
+  meta:
+    author: BootFuzz
+    name: BRLY-FIRMWARE-KEY-MARKER
+    description: Heuristic for firmware signing cert or RSA public-key markers
+    namespace: vulnerabilities
+  hex_strings:
+    - 2D2D2D2D2D424547494E          # "-----BEGIN"
+    - 4D494942                        # common DER cert prefix pattern nearby
+  wide_strings:
+    - utf16le: BEGIN CERTIFICATE

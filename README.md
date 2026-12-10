@@ -598,6 +598,38 @@ bash scripts/generate_qemu_disks.sh -f both ./samples/qemu_disks
 
 Internal bounds-checked reader used by analysis tools and tests. CLI: `python3 scripts/byte_reader.py --help`.
 
+
+### craft_attack_flash.py
+
+Splices a payload into a flash or ROM template at a chosen offset. Extends the image with zeros if the payload runs past the end.
+
+| Option | Purpose |
+|--------|---------|
+| `template` (positional) | Flash/ROM template |
+| `payload` (positional) | Bytes to splice |
+| `-o` / `--output` | Output path |
+| `--offset` | Hex or decimal offset |
+
+```bash
+python3 scripts/craft_attack_flash.py samples/rom_flash/rom1.bin payload.bin -o attack.bin --offset 0x1000
+```
+
+### ffs_fv_scanner.py
+
+Scans a binary for UEFI Firmware Volume signatures (`_FVH`) and prints candidate offsets. Pass `--json` for a JSON list.
+
+```bash
+python3 scripts/ffs_fv_scanner.py samples/lenovo_ideapad_slim3_15iah8_ltcn25ww_vulnerable.fd
+```
+
+### gdb_load_symbol.py
+
+Emits a GDB `add-symbol-file` line for a module at a known base. Paste it into the QEMU GDB session after `target remote`.
+
+```bash
+python3 scripts/gdb_load_symbol.py BmpDecoderDxe.efi --base 0x10000000
+```
+
 ### analyze_crash.py
 
 Disassembles a region of a boot image or module with Capstone and writes Markdown + JSON reports.
@@ -932,6 +964,7 @@ Each YAML rule in `rules/` matches volume GUIDs, UTF-16LE strings, or hex patter
 | `mbr_bootkit.yml` | 55 AA boot signature, BOOTKIT OEM | MBR bootkit class (public bootkit research). |
 | `hypervisor_svm_vmx.yml` | VMRUN / VMXON / VMMCALL | AMD-V/SVM or Intel VT-x strings. |
 | `measured_boot_tpm.yml` | TCG / EV_EFI | Measured-boot event-log markers. |
+| `firmware_key_marker.yml` | PEM / cert prefix | Firmware signing cert or RSA key markers. |
 
 Run the scanner against any binary:
 
@@ -961,6 +994,10 @@ Synthetic binaries and one real vulnerable firmware image. Use them as fuzzer se
 | `hypervisor_svm_vmx.bin` | Hypervisor | VMRUN / VMXON / VMMCALL markers |
 | `measured_boot_tpm.bin` | Measured boot | TCG event-log style strings |
 | `byovd/*.sys` | BYOVD drivers | Public research copies from sai2fast/Vulnerable-Monitors |
+| `rom_flash/rom1.bin` … `rom3.bin` | ROM | 1 MiB ROM images |
+| `rom_flash/bl31.bin`, `bl32.bin`, `bl33.bin` | ATF stages | ARM Trusted Firmware style stages |
+| `rom_flash/flash_header.bin` | Flash header | First 256 KiB of a flash image |
+| `shellcode_templates/*.s` | Shellcode stubs | Minimal `.s` for `assemble_payload.py` |
 | `lenovo_ideapad_slim3_15iah8_ltcn25ww_vulnerable.fd` | Real LogoFAIL | Insyde BIOS LTCN25WW with vulnerable BmpDecoderDxe (CVE-2023-40238) |
 
 **Quick examples**
@@ -1020,18 +1057,23 @@ BootFuzz/
 ├── keys/                          # CERT/CC AMI test Platform Keys (PKfail)
 │   ├── AmiTestPk00.p7 … AmiTestPk03.p7
 │   ├── Ami-windowspk_content.bin
-│   └── CERTCC_README.md
+│   ├── CERTCC_README.md
+│   └── firmware/                  # Firmware signing certs and RSA pubs
 ├── rules/                         # FwHunt-style YAML vulnerability rules
 ├── samples/                       # Synthetic payloads + real vulnerable firmware
 │   ├── lenovo_ideapad_slim3_15iah8_ltcn25ww_vulnerable.fd
 │   ├── logofail_*.bin / pkfail_test_key.bin / …
-│   └── qemu_disks/                # Ready-made FAT volumes and OVMF_VARS
+│   ├── qemu_disks/                # Ready-made FAT volumes and OVMF_VARS
+│   └── rom_flash/                 # ROM images, ATF stages, flash header
 ├── scripts/                       # All analysis, fuzz, exploit, and lab tools
 │   ├── analyze_crash.py           # Capstone windowed disassembly
 │   ├── assemble_payload.py        # Keystone assembler
 │   ├── build_rop_payload.py       # Interactive ROP / SetVariable / call / SMM builder
 │   ├── byte_reader.py             # Bounds-checked reader used by parsers and tests
 │   ├── check_qemu_disks.sh        # Verify ready-made QEMU disks exist
+│   ├── craft_attack_flash.py      # Splice a payload into a flash template
+│   ├── ffs_fv_scanner.py          # Find _FVH Firmware Volume signatures
+│   ├── gdb_load_symbol.py         # Emit a GDB add-symbol-file command
 │   ├── generate_exploit.py        # Turn a payload into a delivery helper
 │   ├── generate_payload.py        # CVE-class seed generator
 │   ├── generate_qemu_disks.sh     # Create FAT volumes and OVMF variable store
