@@ -129,12 +129,6 @@ This workflow is intentionally close to the process used by Platform/Firmware re
 
 Complete flow from boot image through analysis, exploit-helper generation, and live QEMU interaction.
 
-## Research / Exploit Lab Flow
-
-![Lab Flow](assets/lab-flow.jpg)
-
-Typical path: obtain image → rule scan / Ghidra → mutate → analyze crash → generate exploit helper → optional ROP / key material → run in QEMU lab.
-
 ## Common Use Cases Flow
 
 ### Unknown router / boot image (no prior knowledge)
@@ -326,57 +320,7 @@ The Ghidra loader (`scripts/ghidra_loader.py`) is primarily intended for boot im
 
 A small crafted payload can also be loaded when you need to inspect the exact bytes that will be fed to a parser, but that is secondary. The loader auto-detects architecture (or accepts `--arch`), writes a processor config, and can invoke Ghidra headless when `GHIDRA_HOME` is set.
 
-## Disassembly (Capstone, x86_64)
-
-```asm
-...
-```
-```
-
-### Generate mutants
-
-**Input:**
-```bash
-python3 scripts/simple_fuzzer.py samples/known_issue_pxe_overflow.bin -n 5 -o /tmp/mutants/
-```
-
-**Output:**
-```
-[+] Wrote /tmp/mutants/mutant_0000.bin (516 bytes)
-[+] Wrote /tmp/mutants/mutant_0001.bin (516 bytes)
-...
-[+] Generated 5 mutants in /tmp/mutants
-```
-
-### Rule-based scan (FwHunt-style)
-
-**Input:**
-```bash
-python3 scripts/rule_scanner.py --rules rules/ samples/known_issue_pxe_overflow.bin
-```
-
-**Output (when a rule matches):**
-```
-BRLY-LOGOFAIL-IMAGE-PARSER: hex_pattern:424d...
-[+] Scanned known_issue_pxe_overflow.bin against the loaded rule(s); 1 match(es)
-```
-
-### Prepare a QEMU reproduction directory
-
-**Input:**
-```bash
-./scripts/prepare_qemu_repro.sh samples/good_ovmf_like.bin samples/known_issue_pxe_overflow.bin /tmp/qemu_repro
-```
-
-**Output:**
-```
-[+] QEMU reproduction directory prepared at: /tmp/qemu_repro
-[+] See /tmp/qemu_repro/README_REPRO.md
-```
-
-The generated `README_REPRO.md` contains the exact `qemu-system-x86_64` command line.
-
-## Scripts
+## Tools and Options Reference
 
 See **Common Use Cases Flow** above for end-to-end command sequences (unknown image, known CVE class, external crash, ROP, PKfail, Ghidra, full QEMU lab).
 
@@ -384,15 +328,6 @@ See **Common Use Cases Flow** above for end-to-end command sequences (unknown im
 ### deploy.sh / deploy.ps1
 
 Idempotent environment bootstrap. Checks for required compilers and the Capstone Python module; installs only what is missing. Run once per machine before using the analyzer or tests.
-
-### scripts/generate_payload.py
-
-Synthesizes a CVE-class `payload.bin` when you do not yet have a crashing mutant.  
-Use it to create a reproducible lab input, then feed the result to `generate_exploit.py` or to the fuzzer as a new seed.
-
-### scripts/generate_exploit.py
-
-Turns a crashing input into a delivery helper. The `--type` flag selects the branch: `pxe` for a UDP injector, or one of the non-PXE branches (`logofail`, `fit`, `smm`, `dxe`, `bootloader`, `generic`) that stage an image or payload for the guest.
 
 ### scripts/verify_pkfail.py
 
@@ -406,10 +341,6 @@ python3 scripts/verify_pkfail.py keys/AmiTestPk00.p7
 python3 scripts/verify_pkfail.py samples/pkfail_test_key.bin
 python3 scripts/verify_pkfail.py --online samples/lenovo_ideapad_slim3_15iah8_ltcn25ww_vulnerable.fd
 ```
-
-### scripts/prepare_qemu_repro.sh
-
-Creates a self-contained directory containing the Platform/Firmware image, the payload, and a README with the exact QEMU command line. Use after the analyzer has identified a crashing input.
 
 ### scripts/generate_rop.py
 
@@ -544,10 +475,6 @@ The builder never claims the chain is correct; it gives you a starting buffer an
 ### scripts/ghidra_loader.py
 
 Loads a boot image or extracted module into a Ghidra-ready config. Auto-detects architecture or accepts `--arch`, writes a processor config (processor, variant, size, endian), and can invoke Ghidra headless when `GHIDRA_HOME` is set. Primary target is the Platform/Firmware image or module that contains the parser.
-
-## Tools and Options Reference
-
-This section lists every tool, every option, what the option does, and two or three concrete input/output examples.
 
 ### analyze_crash.py
 
@@ -789,24 +716,6 @@ echo 'dump-guest-memory guest_crash.dump' | nc 127.0.0.1 4444
 
 The file `guest_crash.dump` then contains a raw snapshot of guest physical memory.
 
-
-## Disassembly (Capstone, aarch64)
-
-Real Capstone output for a short ARM64 sequence (mov / add / ret):
-
-```asm
-0x00001000:  mov      x0, #1
-0x00001004:  mov      x1, #2
-0x00001008:  add      x2, x0, x1
-0x0000100c:  ret
-```
-
-Generate the same style of report for any architecture:
-
-```bash
-python3 scripts/analyze_crash.py --arch aarch64 samples/good_ovmf_like.bin --report ./reports/arm.md
-python3 scripts/analyze_crash.py --arch riscv64 samples/cve-2026-33243-fit-bypass.bin --report ./reports/riscv.md
-```
 
 ### Ghidra examples
 
