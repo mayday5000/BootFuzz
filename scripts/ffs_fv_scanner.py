@@ -22,6 +22,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import lzma
 import json
 import struct
 import uuid
@@ -35,6 +36,66 @@ SECTION_HEADER_SIZE = 4
 SECTION_HEADER2_SIZE = 8
 FFS_ALIGN = 8
 SIZE_24BIT_MAX = 0xFFFFFF
+
+# GUID-defined section processors (PI / common firmware practice)
+GUID_LZMA = "ee4e5898-3914-4259-9d6e-dc7bd79403cf"
+GUID_LZMA_F86 = "d42ae6bd-1352-4bfb-909a-ca72a6eae889"
+GUID_TIANO = "a31280ad-481e-41b6-95e8-127f4c984779"
+GUID_CRC32 = "fc1bcdb0-7d31-49aa-936a-a4600d9dd083"
+GUID_BROTLI = "3d532050-5cda-4fd0-879e-0f7f630d5afb"
+
+GUID_NAMES = {
+    GUID_LZMA: "LZMA",
+    GUID_LZMA_F86: "LZMA_F86",
+    GUID_TIANO: "TIANO",
+    GUID_CRC32: "CRC32",
+    GUID_BROTLI: "BROTLI",
+}
+
+
+def _try_lzma(payload: bytes) -> bytes | None:
+    """Decompress an LZMA stream. Tries the alone format, then an 8-byte size prefix."""
+    if len(payload) < 13:
+        return None
+    for blob in (payload, payload[8:] if len(payload) > 21 else b""):
+        if not blob:
+            continue
+        try:
+            return lzma.decompress(blob, format=lzma.FORMAT_ALONE)
+        except Exception:
+            continue
+    return None
+
+
+def _guid_defined(data: bytes, pos: int, header_size: int, total: int) -> dict:
+    """Parse an EFI_GUID_DEFINED_SECTION and attempt decompression."""
+    info = {"processing": "unknown", "decompressed": None}
+    # GUID sits right after the common header.
+    if pos + header_size + 20 > len(data):
+        return info
+    guid = _guid(data[pos + header_size:pos + header_size + 16])
+    data_off = struct.unpack_from("<H", data, pos + header_size + 16)[0]
+    info["guid"] = guid
+    info["processing"] = GUID_NAMES.get(guid, guid)
+    info["data_offset"] = data_off
+    if data_off < header_size or pos + data_off > pos + total:
+        return info
+    payload = data[pos + data_off:pos + total]
+    if guid in (GUID_LZMA, GUID_LZMA_F86):
+        plain = _try_lzma(payload)
+        if plain is not None:
+            info["decompressed_size"] = len(plain)
+            info["decompressed"] = plain
+        else:
+            info["error"] = "lzma_failed"
+    elif guid == GUID_CRC32:
+        info["note"] = "checksum only, payload is clear"
+    elif guid == GUID_TIANO:
+        info["note"] = "Tiano compression is not implemented; use UEFIExtract"
+    elif guid == GUID_BROTLI:
+        info["note"] = "Brotli is not implemented; use UEFIExtract"
+    return info
+
 
 # PI file types (PiFirmwareFile.h)
 FILE_TYPES = {
@@ -213,6 +274,18 @@ def parse_sections(data: bytes, start: int, end: int, depth: int = 0) -> list[di
             inner = parse_fv_header(data, pos + header_size)
             if inner:
                 entry["nested_fv"] = inner["offset"]
+        if stype == 0x02:
+            gd = _guid_defined(data, pos, header_size, total)
+            entry["processing"] = gd.get("processing")
+            if "guid" in gd:
+                entry["guid"] = gd["guid"]
+            if "decompressed_size" in gd:
+                entry["decompressed_size"] = gd["decompressed_size"]
+                entry["_plain"] = gd["decompressed"]
+            if "error" in gd:
+                entry["error"] = gd["error"]
+            if "note" in gd:
+                entry["note"] = gd["note"]
         sections.append(entry)
         nxt = _align_up(pos + total, 4)
         if nxt <= pos:
@@ -311,9 +384,14 @@ def _print_numbered(volumes: list[dict], with_sections: bool) -> None:
         )
         if with_sections:
             for s in f.get("sections", []):
-                if "error" in s:
+                if "error" in s and "decompressed_size" not in s:
                     continue
-                print(f"        SEC {s['type_name']:22}  {s['size']:#8x}")
+                extra = ""
+                if s.get("processing"):
+                    extra = f"  {s['processing']}"
+                if s.get("decompressed_size"):
+                    extra += f"  plain={s['decompressed_size']:#x}"
+                print(f"        SEC {s['type_name']:22}  {s['size']:#8x}{extra}")
         n += 1
     print(f"[+] {len(pairs)} FFS file(s) across {len(volumes)} volume(s)")
 
@@ -337,12 +415,21 @@ def extract_files(data: bytes, volumes: list[dict], indices: list[int], out_dir:
         body_off = f["offset"] + f["header_size"]
         body_end = f["offset"] + f["size"]
         body = data[body_off:body_end]
+        # Prefer a decompressed GUID-defined payload when one was recovered.
+        plain = None
+        for s in f.get("sections", []):
+            if s.get("_plain"):
+                plain = s["_plain"]
+                break
         name = _safe_name(f["name"], i, f["type_name"])
         path = out_dir / name
-        path.write_bytes(body)
+        written_bytes = plain if plain is not None else body
+        path.write_bytes(written_bytes)
+        if plain is not None:
+            print(f"[+] Decompressed {len(plain)} bytes from {f['name']}")
         written.append(path)
         index_lines.append(f"{i}\t{f['type_name']}\t{f['name']}\t{name}\n")
-        print(f"[+] Wrote {path} ({len(body)} bytes)")
+        print(f"[+] Wrote {path} ({len(written_bytes)} bytes)")
     (out_dir / "INDEX.txt").write_text("".join(index_lines))
     return written
 
@@ -389,7 +476,7 @@ def main() -> None:
 
     data = args.input.read_bytes()
     # Interactive and extract always need section info for the listing.
-    volumes = walk(data, args.sections or args.interactive)
+    volumes = walk(data, args.sections or args.interactive or args.extract_all or bool(args.extract))
     out_dir = args.output or args.input.with_name(args.input.stem + "_modules")
 
     if args.interactive:
@@ -404,7 +491,13 @@ def main() -> None:
         extract_files(data, volumes, indices, out_dir)
         return
     if args.json:
-        print(json.dumps({"file": str(args.input), "volumes": volumes}, indent=2))
+        def _strip(obj):
+            if isinstance(obj, dict):
+                return {k: _strip(v) for k, v in obj.items() if k != "_plain"}
+            if isinstance(obj, list):
+                return [_strip(v) for v in obj]
+            return obj
+        print(json.dumps(_strip({"file": str(args.input), "volumes": volumes}), indent=2))
     else:
         _print_numbered(volumes, args.sections)
 

@@ -623,7 +623,7 @@ python3 scripts/craft_attack_flash.py samples/rom_flash/rom1.bin payload.bin -o 
 
 ### ffs_fv_scanner.py
 
-Walks UEFI Firmware Volumes and the FFS files inside them. It parses the PI Firmware Volume header (`_FVH`, length, block map, optional extended header), then walks 8-byte-aligned `EFI_FFS_FILE_HEADER` / `EFI_FFS_FILE_HEADER2` entries. With `--sections` it also walks `EFI_COMMON_SECTION_HEADER` entries inside each file. Truncated or corrupt entries are reported and skipped.
+Walks UEFI Firmware Volumes and the FFS files inside them. It parses the PI Firmware Volume header (`_FVH`, length, block map, optional extended header), then walks 8-byte-aligned `EFI_FFS_FILE_HEADER` / `EFI_FFS_FILE_HEADER2` entries. With `--sections` it also walks `EFI_COMMON_SECTION_HEADER` entries inside each file. GUID-defined LZMA sections (`EE4E5898-…`) are decompressed with the standard library; the extract path writes the plain bytes when decompression succeeds. Tiano and Brotli sections are identified and left to UEFIExtract. Truncated or corrupt entries are reported and skipped.
 
 | Option | Purpose |
 |--------|---------|

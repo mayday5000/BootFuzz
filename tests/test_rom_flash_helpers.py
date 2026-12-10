@@ -227,3 +227,38 @@ def test_ffs_rejects_truncated_header():
         )
         assert r.returncode == 0
         assert '"volumes": []' in r.stdout
+
+
+def test_guid_defined_lzma_extract():
+    import lzma
+    import struct
+    import uuid
+    plain = b"HELLO-FV-MODULE" * 4
+    comp = lzma.compress(plain, format=lzma.FORMAT_ALONE)
+    guid = uuid.UUID("EE4E5898-3914-4259-9D6E-DC7BD79403CF").bytes_le
+    data_off = 4 + 16 + 2 + 2
+    payload = guid + struct.pack("<HH", data_off, 0) + comp
+    total = 4 + len(payload)
+    section = bytes((total & 0xFF, (total >> 8) & 0xFF, 0, 0x02)) + payload
+    name = uuid.UUID("12345678-1234-5678-1234-56789abcdef0").bytes_le
+    ffs_size = 24 + len(section)
+    ffs = name + struct.pack("<H", 0) + bytes([0x07, 0x00]) + bytes((ffs_size & 0xFF, (ffs_size >> 8) & 0xFF, 0)) + bytes([0xF8]) + section
+    header = bytearray(0x48)
+    header[0x10:0x20] = uuid.UUID("8c8ce578-8a3d-4f1c-9935-896185c32dd3").bytes_le
+    struct.pack_into("<Q", header, 0x20, 0x48 + len(ffs))
+    header[0x28:0x2C] = b"_FVH"
+    struct.pack_into("<H", header, 0x30, 0x48)
+    header[0x37] = 2
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        blob = td / "fw.bin"
+        blob.write_bytes(bytes(header) + ffs)
+        out = td / "mods"
+        r = subprocess.run(
+            [sys.executable, str(SCRIPTS / "ffs_fv_scanner.py"),
+             "--extract", "1", "-o", str(out), str(blob)],
+            capture_output=True, text=True,
+        )
+        assert r.returncode == 0, r.stderr
+        body = next(out.glob("*.bin")).read_bytes()
+        assert body == plain
