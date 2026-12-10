@@ -96,32 +96,30 @@ make test
 
 ## How a Researcher Tests or Exploits a Boot Image
 
-A typical engagement looks like this:
-
 1. **Obtain the image**  
-   Dump SPI flash, extract a BIOS update capsule, or build a historical commit of EDK II / U-Boot / GRUB just before a known fix.
+   Dump SPI flash, extract a BIOS capsule, or build a pre-fix commit of EDK II / U-Boot / GRUB.
 
 2. **Reconnaissance**  
-   Run the rule scanner against the image to see whether it contains patterns associated with LogoFAIL, PKfail, or other published issues.  
-   Optionally run an exploratory disassembly (no offset) to understand structure.
+   Run the rule scanner and, for UEFI images, `verify_pkfail.py`.  
+   Optionally load the image in Ghidra or run an exploratory Capstone pass.
 
-3. **Mutation and fuzzing**  
-   Generate mutants of interesting regions (boot logo, PXE options, FIT nodes, signature lists) or feed the image to an external coverage-guided fuzzer.  
-   The goal is to produce inputs that crash or misbehave inside parsers.
+3. **Mutation**  
+   Generate mutants with `simple_fuzzer.py` or feed the image to an external fuzzer.
 
 4. **Analysis**  
-   When a crash or interesting fault appears, note the offset from the emulator or fuzzer log and re-run the Capstone analyzer on that location.  
-   The report shows the surrounding instructions so you can decide whether the bug is exploitable.
+   When a crash or interesting offset appears, re-run the Capstone analyzer on that location.
 
-5. **Reproduction and exploitation attempt**  
-   Use the QEMU preparer to boot the original firmware together with the crashing payload.  
-   Attach GDB, set breakpoints on the faulting code, and experiment with controlled inputs.  
-   If the guest later runs an OS, request a memory dump from the QEMU monitor for further analysis.
+5. **Delivery**  
+   Turn the input into a helper with `generate_exploit.py` and boot it under QEMU with `prepare_qemu_repro.sh`.  
+   Attach GDB and, if needed, dump guest memory.
 
-6. **Iteration**  
-   Refine the payload, adjust mutation strategy, or add new YAML rules based on what you observe.
+6. **Optional ROP / Secure Boot material**  
+   If you have a control-flow hijack, use `build_rop_payload.py` (interactive SetVariable / call / SMM) and `uefi_key_tool.py` to prepare PK/KEK/db material.
 
-This workflow is intentionally close to the process used by Platform/Firmware research teams (including the public Binarly advisories on LogoFAIL, PKfail, and related DXE issues).
+7. **Iteration**  
+   Refine the payload, adjust mutations, or add YAML rules from what you observe.
+
+See **Common Use Cases Flow** for concrete command sequences.
 
 ## Architecture
 
@@ -180,6 +178,8 @@ cd ./qemu_lab && ./run_qemu.sh
 ```
 
 **5. Optional ROP / Secure Boot material** (only when you have a control-flow hijack)
+
+Use `--interactive` to pick a variable, a discovered function, or an SMM target by number. `uefi_key_tool.py` can wrap a certificate you supply, emit a placeholder, or copy the built-in AMI test PK.
 ```bash
 python3 scripts/build_rop_payload.py router.bin --arch mips --goal list -o ./rop_out
 python3 scripts/build_rop_payload.py router.bin --goal setvariable --interactive -o ./rop_out
@@ -787,121 +787,49 @@ python3 scripts/rule_scanner.py --rules rules/logofail_png_parser.yml samples/lo
 
 ## Samples
 
-The `samples/` directory contains synthetic binaries that exercise the tools. Each can be used as a seed for the fuzzer, as input to the analyzer, or as a payload for the exploit helper.
+Synthetic binaries and one real vulnerable firmware image. Use them as fuzzer seeds, analyzer inputs, or payloads for the exploit helper.
 
-### good_ovmf_like.bin
-Clean MZ-style header (no known issue).
+| File | Class | Notes |
+|------|-------|-------|
+| `good_ovmf_like.bin` | Clean stub | Negative control |
+| `cve-2026-97631-pxe-overflow.bin` | PXE overflow | Oversized PXE option buffer |
+| `logofail_bmp_crafted.bin` / `logofail_png_ihdr.bin` | LogoFAIL | BMP / PNG markers |
+| `cve-2026-33243-fit-bypass.bin` / `fit_hashed_nodes.bin` | FIT | U-Boot style hashed-nodes pattern |
+| `smm_communicate.bin` | SMM | Communicate-buffer marker |
+| `option_rom_overflow.bin` | Option ROM | Oversized size field |
+| `pkfail_test_key.bin` | PKfail | “DO NOT TRUST” / AMI test PK strings |
+| `siglist_truncated.bin` | Signature list | Short EFI_SIGNATURE_LIST |
+| `bootloader_grub_fragment.bin` | Bootloader | GRUB-style fragment |
+| `lenovo_ideapad_slim3_15iah8_ltcn25ww_vulnerable.fd` | Real LogoFAIL | Insyde BIOS LTCN25WW with vulnerable BmpDecoderDxe (CVE-2023-40238) |
 
-```bash
-python3 scripts/analyze_crash.py samples/good_ovmf_like.bin --report ./reports/good.md
-```
-```
-[+] Markdown report written to ./reports/good.md
-[+] JSON report written to ./reports/good.json
-```
-
-### cve-2026-97631-pxe-overflow.bin / known_issue_pxe_overflow.bin
-516-byte buffer that exceeds a typical PXE ICMP error area.
-
-```bash
-python3 scripts/simple_fuzzer.py samples/cve-2026-97631-pxe-overflow.bin -n 5 -o ./mutants
-python3 scripts/generate_exploit.py samples/cve-2026-97631-pxe-overflow.bin --type pxe -o ./exploit_pxe
-```
-```
-[+] Wrote ./mutants/mutant_0000.bin ...
-[+] PXE injector written to ./exploit_pxe/pxe_injector.py
-```
-
-### logofail_bmp_crafted.bin / logofail_png_ihdr.bin
-LogoFAIL-style image markers.
-
+**Quick examples**
 ```bash
 python3 scripts/rule_scanner.py --rules rules/ samples/logofail_bmp_crafted.bin
-python3 scripts/generate_payload.py --cve logofail-bmp -o ./logo.bin
-```
-```
-BRLY-LOGOFAIL-IMAGE-PARSER: hex_pattern:424d...
-[+] Wrote 178-byte logofail-bmp payload to ./logo.bin
-```
-
-### cve-2026-33243-fit-bypass.bin / fit_hashed_nodes.bin
-FIT / FDT markers for U-Boot style verification bypass testing.
-
-```bash
-python3 scripts/analyze_crash.py --arch riscv64 samples/cve-2026-33243-fit-bypass.bin --report ./reports/fit.md
-python3 scripts/generate_exploit.py samples/cve-2026-33243-fit-bypass.bin --type fit -o ./exploit_fit
-```
-
-### smm_communicate.bin / option_rom_overflow.bin / pkfail_test_key.bin / siglist_truncated.bin / bootloader_grub_fragment.bin
-Additional class markers for SMM, option ROM, default keys, truncated signature lists, and bootloader fragments.
-
-```bash
-python3 scripts/rule_scanner.py --rules rules/ samples/smm_communicate.bin
-python3 scripts/generate_payload.py --cve smm -o ./smm.bin
-python3 scripts/generate_exploit.py ./smm.bin --type smm -o ./exploit_smm
-```
-
-### Multi-arch QEMU lab
-
-```bash
-./scripts/prepare_qemu_repro.sh -a aarch64 -o ./qemu_arm samples/good_ovmf_like.bin samples/logofail_bmp_crafted.bin
-./scripts/prepare_qemu_repro.sh -a riscv64 -o ./qemu_riscv samples/cve-2026-33243-fit-bypass.bin samples/fit_hashed_nodes.bin
-```
-```
-[+] Reproduction directory created: ./qemu_arm
-[+] Launch with: cd ./qemu_arm && ./run_qemu.sh
-```
-
-The generated `run_qemu.sh` selects `qemu-system-aarch64` (virt machine with virtualization) or `qemu-system-riscv64` (virt + OpenSBI) according to the architecture. These virt machines support ARM64 virtualization research, guest isolation testing, and RISC-V early-boot analysis.
-
-### Real LogoFAIL sample: lenovo_ideapad_slim3_15iah8_ltcn25ww_vulnerable.fd
-
-This is a real historical Lenovo IdeaPad Slim 3 15IAH8 BIOS image (LTCN25WW / Insyde) known to contain BmpDecoderDxe vulnerable to LogoFAIL (CVE-2023-40238 / Binarly research).
-
-```bash
-python3 scripts/rule_scanner.py --rules rules/ samples/lenovo_ideapad_slim3_15iah8_ltcn25ww_vulnerable.fd
-python3 scripts/analyze_crash.py samples/lenovo_ideapad_slim3_15iah8_ltcn25ww_vulnerable.fd --report ./reports/lenovo.md
-./scripts/prepare_qemu_repro.sh -o ./qemu_lenovo samples/lenovo_ideapad_slim3_15iah8_ltcn25ww_vulnerable.fd samples/logofail_bmp_crafted.bin
-```
-
-The scanner will flag image-parser patterns. Full reproduction still requires extracting and (if needed) patching the DXE module, then loading under OVMF as described in public LogoFAIL PoCs.
-
-### PKfail test keys (keys/)
-
-The `keys/` directory contains the public AMI test Platform Key certificates distributed by CERT/CC for detection and mitigation of PKfail (CVE-2024-8105 / VU#455367):
-
-- `AmiTestPk00.p7` – `AmiTestPk03.p7` : PKCS#7 files containing the well-known “DO NOT TRUST – AMI Test PK” certificates.
-- `Ami-windowspk_content.bin` : content used by the CERT/CC update script.
-- `CERTCC_README.md` : original mitigation guidance.
-
-```bash
-python3 scripts/verify_pkfail.py keys/AmiTestPk00.p7
+python3 scripts/analyze_crash.py samples/cve-2026-97631-pxe-overflow.bin --offset 0x20 --report ./reports/pxe.md
+python3 scripts/simple_fuzzer.py samples/cve-2026-97631-pxe-overflow.bin -n 5 -o ./mutants
 python3 scripts/verify_pkfail.py samples/pkfail_test_key.bin
-python3 scripts/verify_pkfail.py --online samples/lenovo_ideapad_slim3_15iah8_ltcn25ww_vulnerable.fd   # optional network
+python3 scripts/verify_pkfail.py keys/AmiTestPk00.p7
+./scripts/prepare_qemu_repro.sh -a aarch64 -o ./qemu_arm samples/good_ovmf_like.bin samples/logofail_bmp_crafted.bin
 ```
 
-```
-[!] PKfail indicators found in AmiTestPk00.p7:
-    - DO NOT TRUST
-    - AMI Test PK
-[!] This image likely contains an untrusted AMI test Platform Key.
-```
+### Real LogoFAIL image
 
-The local checker looks for the subject strings documented by Binarly. The online path is a best-effort call to https://pk.fail/; the authoritative check remains the web service or an offline scan of the PK variable with `efi-readvar`.
+`samples/lenovo_ideapad_slim3_15iah8_ltcn25ww_vulnerable.fd` is a historical Lenovo IdeaPad Slim 3 15IAH8 BIOS (LTCN25WW / Insyde) that contains BmpDecoderDxe vulnerable to LogoFAIL.  
+Feed it to the rule scanner or analyzer; full reproduction still needs the DXE module extracted and loaded under a suitable OVMF setup.
 
-### Ready-made QEMU disks (samples/qemu_disks/)
+### PKfail test keys (`keys/`)
 
-When pre-built disk images are absent, `scripts/check_qemu_disks.sh` detects the gap and calls `scripts/generate_qemu_disks.sh`. The generator creates:
+CERT/CC AMI test Platform Key certificates (`AmiTestPk00.p7`–`AmiTestPk03.p7`).  
+`verify_pkfail.py` detects the “DO NOT TRUST” / “AMI Test PK” markers locally and can optionally query pk.fail.
 
-- `fat_payload_x64.img`, `fat_payload_aarch64.img`, `fat_payload_riscv64.img` (16 MiB raw FAT-compatible images)
-- `ovmf_vars_x64.fd` (4 MiB placeholder for NVRAM)
+### Ready-made QEMU disks (`samples/qemu_disks/`)
+
+`scripts/check_qemu_disks.sh` creates missing images via `generate_qemu_disks.sh` (FAT payload volumes for x64/aarch64/riscv64 and a small OVMF_VARS placeholder).  
+`prepare_qemu_repro.sh` calls the checker automatically.
 
 ```bash
 bash scripts/check_qemu_disks.sh
-ls -lh samples/qemu_disks/
 ```
-
-`prepare_qemu_repro.sh` invokes the checker automatically so a lab always has a usable payload volume.
 
 ## Toolchain Prerequisites
 
@@ -910,24 +838,6 @@ ls -lh samples/qemu_disks/
 - ROP tools: ROPgadget, ropper, pwntools, and optional exrop (installed by the deploy scripts if missing)
 - Optional: AFL++ / Qiling for coverage-guided fuzzing of real modules
 
-
-### QEMU differential exploitation check
-
-`tests/test_qemu_exploit.py` boots real OVMF under QEMU twice:
-
-1. **Baseline** — OVMF alone. Serial reaches `UEFI Interactive Shell` and does not contain `FS0:`.
-2. **Exploit** — OVMF plus a FAT volume holding BootFuzz samples. Serial contains `FS0:` and `BdsDxe: failed to load Boot0002 "UEFI Misc Device"`.
-
-Those two markers are the unit-test definition of a successful payload delivery. Full code execution of LogoFAIL or PKfail still requires a vulnerable IBV image; the synthetic samples demonstrate that the payload disk is enumerated and available to the firmware.
-
-Fixtures: `tests/fixtures/qemu_baseline_serial.log` and `tests/fixtures/qemu_exploit_serial.log`.
-
-Additional fixtures tailored for the vulnerable images live in the same directory:
-
-- `qemu_logofail_vulnerable_baseline.log` / `qemu_logofail_vulnerable_crafted.log` – expected serial markers when a crafted BMP (LogoFAIL / CVE-2023-40238) is staged against a vulnerable Insyde image such as the Lenovo IdeaPad Slim 3 LTCN25WW BIOS.
-- `qemu_pkfail_keys_on_disk.log` – expected enumeration of the CERT/CC AMI test Platform Key files on the payload volume.
-
-The corresponding test module is `tests/test_vulnerable_images_qemu.py`. It verifies that `prepare_qemu_repro.sh` accepts the real Lenovo `.fd` plus the crafted BMP, that a FAT volume containing the crafted image and the AMI test keys is enumerated under QEMU (`FS0:`), and that `verify_pkfail.py` still detects the known indicators on the staged key material.
 
 ## Directory Layout
 
