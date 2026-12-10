@@ -2,7 +2,7 @@
 
 Boot Image Analysis, Fuzzing, and Exploitation Lab for Offensive Security Researchers
 
-BootFuzz is a practical toolkit for Offensive Security Researchers. It takes a UEFI Platform/Firmware image, bootloader, router firmware, or extracted module and supports the full loop from initial reconnaissance (rules, disassembly, Ghidra) through mutation, known-pattern detection, crash analysis, ROP-chain construction, and interactive QEMU exploitation.
+BootFuzz is a practical toolkit for Offensive Security Researchers. It takes a UEFI Platform/Firmware image, bootloader, router firmware, or extracted module and supports reconnaissance, mutation, crash analysis, optional ROP-buffer construction, and QEMU lab delivery. It does not automatically find vulnerabilities or emit ready-to-run exploits.
 
 Technologies used:
 
@@ -10,7 +10,7 @@ Technologies used:
 - **Keystone** for assembling textual stubs into binary payloads
 - **Ghidra** (headless or manual) for loading boot images and modules with the correct processor config
 - **QEMU** system emulation (x86_64, AArch64, ARM, RISC-V, MIPS, PowerPC, SPARC) for interactive labs with GDB, logging, and memory dumps
-- **libAFL / AFL++ hand-off** for coverage-guided fuzzing (mutants from `scripts/simple_fuzzer.py`)
+- **libAFL / AFL++ hand-off** — `scripts/simple_fuzzer.py` generates simple mutants only; `--afl` / `--libafl` print a command for an external harness (BootFuzz does not link against libAFL or AFL++)
 - **ROP tools** — ROPgadget, ropper, pwntools, and optional exrop for gadget search and chain generation
 - **FwHunt-style YAML rules** for matching LogoFAIL, PKfail, FIT, SMM, DXE, and related patterns
 
@@ -52,13 +52,13 @@ Architecture is either supplied explicitly (`--arch` / `-a`) or auto-detected fr
 
 - **Capstone disassembly** – windowed disassembly around a fault offset for x86_64, i386, aarch64, arm, thumb, riscv64, riscv32, mips, mipsel, mips64, mips64el, ppc, ppc64, sparc, and sh4. Markdown + JSON reports.
 - **Keystone assembly** – `scripts/assemble_payload.py` turns textual assembly into a binary payload for any supported architecture. Used when you need a hand-written stub or shellcode-style input.
-- **libAFL / AFL++ hand-off** – `scripts/simple_fuzzer.py` produces mutants from a seed. It does not link against libAFL or AFL++. Pass `--afl` or `--libafl` to print the command for an external harness; the QEMU lab provides the execution environment.
+- **libAFL / AFL++ hand-off** – `scripts/simple_fuzzer.py` only generates simple mutants. `--afl` / `--libafl` print a command for an external harness; BootFuzz does not link against libAFL or AFL++. The QEMU lab can serve as the execution environment for that external harness.
 - **QEMU image emulation** – `scripts/prepare_qemu_repro.sh` builds an interactive lab (GDB stub, serial logging, memory dump) for the selected architecture. aarch64 virt and riscv64 virt support virtualization and early-boot analysis; mips malta and ppc cover common router and IoT boards.
 - **Ghidra target reversing / analysis** – `scripts/ghidra_loader.py` is aimed at boot images and extracted modules (the code that parses untrusted input). It auto-detects or accepts an architecture, writes a processor config, and can invoke Ghidra headless when `GHIDRA_HOME` is set. Payload analysis is supported but secondary.
 - **YAML rule scanner** – FwHunt-style matching for LogoFAIL, PKfail, FIT, SMM callout, DXE protocol, option ROM, and signature-list patterns.
-- **Platform Key / PKfail key management and verification** – the `keys/` directory contains the CERT/CC distributed AMI test Platform Key certificates (`AmiTestPk00.p7`–`AmiTestPk03.p7` and related content). `scripts/verify_pkfail.py` performs local string matching for the well-known “DO NOT TRUST” / “AMI Test PK” indicators inside a firmware image or extracted PK variable, and can optionally attempt an online check against Binarly’s pk.fail service. This supports detection and research of CVE-2024-8105 / VU#455367 style default-key issues before or during deeper analysis.
-- **UEFI key / variable material** – `scripts/uefi_key_tool.py` prepares PK, KEK, db, and dbx blobs (wrap an existing cert, emit a placeholder, or copy the built-in AMI test Platform Key). The interactive ROP builder calls it automatically.
-- **ROP payload builder** – `scripts/build_rop_payload.py` combines gadget search, interesting-function discovery (`SetVariable`, `AllocatePool`, …), and final byte-buffer emission for goals such as `setvariable`, `call`, `write_mem`, or `shellcode`.
+- **Platform Key / PKfail key management and verification** – the `keys/` directory contains the CERT/CC distributed AMI test Platform Key certificates (`AmiTestPk00.p7`–`AmiTestPk03.p7` and related content). `scripts/verify_pkfail.py` performs local string matching for the well-known “DO NOT TRUST” / “AMI Test PK” indicators inside a firmware image or extracted PK variable, and can optionally attempt a best-effort upload to Binarly’s pk.fail service (not an official client; may fail if the service changes). This supports detection and research of CVE-2024-8105 / VU#455367 style default-key issues before or during deeper analysis.
+- **UEFI key / variable material** – `scripts/uefi_key_tool.py` prepares lab blobs for PK, KEK, db, and dbx (wrap an existing cert, emit a placeholder, or copy the built-in AMI test Platform Key). Output is a minimal `EFI_SIGNATURE_LIST` or a raw copy — not a valid UEFI authenticated variable. The interactive ROP builder calls it automatically.
+- **ROP payload builder** – `scripts/build_rop_payload.py` scans the image for gadget candidates and function-name strings (`SetVariable`, `AllocatePool`, …), then emits a best-effort placeholder buffer for goals such as `setvariable`, `call`, `write_mem`, or `shellcode`. String offsets are not real function pointers.
 - **Exploit helper generator** – PXE injector plus non-PXE branches (LogoFAIL image, FIT, SMM/DXE, bootloader, generic) and ROP chain generation (`--type rop` stages a helper; `scripts/generate_rop.py` searches gadgets via Capstone and optional ROPgadget/ropper, then writes a chain stub).
 - **CVE-tailored payload generator** – reproducible lab inputs when a real fuzzer crash is not yet available.
 - **Idempotent deploy scripts** – install multi-arch QEMU, Capstone, Keystone, and related Platform/Firmware only if missing.
@@ -128,6 +128,16 @@ See **Common Use Cases Flow** for concrete command sequences.
 Complete flow from boot image through analysis, exploit-helper generation, and live QEMU interaction.
 
 ## Common Use Cases Flow
+
+### When to use which tool
+
+| Goal | Tool |
+|------|------|
+| Unknown image / pure investigation | `rule_scanner.py` + `analyze_crash.py` + `simple_fuzzer.py` |
+| Already know the vulnerability class | `generate_payload.py --cve …` |
+| Have a payload, need to deliver it | `generate_exploit.py` |
+| Have a control-flow hijack (optional) | `build_rop_payload.py` |
+
 
 ### Unknown router / boot image (no prior knowledge)
 
@@ -226,7 +236,7 @@ python3 scripts/verify_pkfail.py keys/AmiTestPk00.p7
 ```bash
 cd ./qemu && ./run_qemu.sh
 # another terminal
-gdb -ex "target remote :1234"
+gdb -ex "target remote :<port>"   # port from run_qemu.sh / README_REPRO.md (often 1234)
 echo 'dump-guest-memory guest.dump' | nc 127.0.0.1 4444
 ```
 
@@ -240,7 +250,7 @@ echo 'dump-guest-memory guest.dump' | nc 127.0.0.1 4444
 
 ![QEMU Environment](assets/qemu-exploit-env.jpg)
 
-The exploit binary (for example a PXE packet injector) runs on the host and delivers input to the boot image executing inside QEMU. Serial console, GDB stub, log file, and memory dump are all available.
+Most helpers stage a payload on a FAT volume inside the guest. The PXE path is the exception: a host-side injector sends packets to QEMU. Serial console, GDB stub, log file, and memory dump are available in either case.
 
 ## Core Components
 
@@ -250,9 +260,8 @@ The analyzer, assembler, Ghidra loader, and QEMU lab accept an architecture para
 
 ### Crash Analyzer
 
-- `scripts/byte_reader.py` – bounds-checked reader used by analysis tools and tests
-`scripts/analyze_crash.py` produces a Capstone disassembly report for a boot image or module.  
-Omit `--offset` for an exploratory pass over the start of an unknown image. Supply `--offset` once a fuzzer or emulator has identified a faulting location. Markdown and JSON reports are written.
+- `scripts/byte_reader.py` – bounds-checked reader used by analysis tools and tests.
+- `scripts/analyze_crash.py` – Capstone disassembly report for a boot image or module. Omit `--offset` for an exploratory pass. Supply `--offset` once a fuzzer or emulator has identified a faulting location. Markdown and JSON reports are written.
 
 ### Mutational Fuzzer
 
@@ -260,7 +269,7 @@ Omit `--offset` for an exploratory pass over the start of an unknown image. Supp
 
 ### Rule Scanner
 
-`scripts/rule_scanner.py` matches the binary against YAML rules modelled on the FwHunt style. Current sample rules target LogoFAIL image-parser markers (BMP, PNG, GIF), PKfail-style default keys, FIT image structures, SMM callout heuristics, DXE protocol patterns, option-ROM signatures, and truncated signature-list markers. Add your own rules as you discover new patterns.
+`scripts/rule_scanner.py` matches the binary against YAML rules modelled on the FwHunt style. Current sample rules target LogoFAIL image-parser markers (BMP, PNG, GIF), PKfail-style default keys, FIT image structures, SMM callout heuristics, DXE protocol patterns, option-ROM signatures, and truncated signature-list markers. Add your own rules as you discover new patterns. A rule hit is a heuristic match, not confirmation of a vulnerability.
 
 ### Exploit Helper Generator
 
@@ -298,16 +307,22 @@ Both paths produce the same kind of file: a binary that `generate_exploit.py` em
 `scripts/prepare_qemu_repro.sh` builds a directory with the firmware, your payload, an interactive QEMU launcher (GDB stub + full logging), and instructions for requesting a guest memory dump. This is the environment in which you attempt to turn a crash into a controlled exploitation primitive.
 
 
+### ROP tools (three entry points)
+
+- `scripts/generate_rop.py` — low-level gadget search; writes `gadgets.txt` and `chain_stub.py`.
+- `scripts/generate_exploit.py --type rop` — calls the above while staging a lab directory.
+- `scripts/build_rop_payload.py` — higher-level builder (function-name scan + goal + optional key material). Emits a placeholder buffer, not a finished exploit.
+
 ### ROP Payload Builder
 
-`scripts/build_rop_payload.py` is the higher-level tool that turns a control-flow hijack into a usable byte buffer.  
+`scripts/build_rop_payload.py` is the higher-level tool that turns a control-flow hijack into a best-effort placeholder buffer. String hits are file offsets of names, not callable addresses.  
 It scans the image for interesting function names (`SetVariable`, `AllocatePool`, `LocateProtocol`, `SmmCommunicate`, …), reuses the Capstone gadget search from `generate_rop.py`, and emits `final_payload.bin` for a chosen goal (`setvariable`, `call`, `write_mem`, `shellcode`, `smm`, or `list`).  
 Pass `--interactive` to have it list common UEFI variables, discovered functions, or SMM targets and let you pick by number. It can also call `uefi_key_tool.py` to prepare PK/KEK/db/dbx material.
 
 ### UEFI Key / Variable Tool
 
 `scripts/uefi_key_tool.py` prepares lab material for Secure Boot variables.  
-It wraps an existing certificate or `.db` file into a minimal `EFI_SIGNATURE_LIST`, emits a recognizable placeholder blob, or copies the built-in CERT/CC AMI test Platform Key. The interactive ROP builder invokes it automatically when you choose to generate or use a test key.
+It wraps an existing certificate or `.db` file into a minimal `EFI_SIGNATURE_LIST`, emits a recognizable placeholder blob, or copies the built-in CERT/CC AMI test Platform Key. This is not a valid UEFI authenticated variable. The interactive ROP builder invokes it automatically when you choose to generate or use a test key.
 
 ### PKfail Verifier
 
@@ -443,7 +458,7 @@ Interesting functions found:
   4. LocateProtocol @ file offset 0x000b2200
 Select number to use as call target: 2
 ```
-The chosen file offset becomes the placeholder call target (with a clear warning that it is not the real function pointer).
+**The offset shown is a file offset of a string, not a callable address. Do not use it as `--call-target` until you have resolved the real pointer.**
 
 `--goal smm --interactive`
 ```
@@ -820,7 +835,7 @@ Feed it to the rule scanner or analyzer; full reproduction still needs the DXE m
 ### PKfail test keys (`keys/`)
 
 CERT/CC AMI test Platform Key certificates (`AmiTestPk00.p7`–`AmiTestPk03.p7`).  
-`verify_pkfail.py` detects the “DO NOT TRUST” / “AMI Test PK” markers locally and can optionally query pk.fail.
+`verify_pkfail.py` detects the “DO NOT TRUST” / “AMI Test PK” markers locally and can optionally attempt a best-effort upload to pk.fail (not an official client).
 
 ### Ready-made QEMU disks (`samples/qemu_disks/`)
 
@@ -891,16 +906,7 @@ BootFuzz/
 
 ## Sample Boot Images
 
-The package ships with small synthetic binaries that illustrate the shapes of known vulnerability classes.  
-They are **not** full Platform/Firmware images extracted from real devices. Real vulnerable Platform/Firmware must be obtained separately (see below).
-
-| File | Represents | Notes |
-|------|------------|-------|
-| `lenovo_ideapad_slim3_15iah8_ltcn25ww_vulnerable.fd` | Full Insyde-based UEFI firmware (LogoFAIL / BmpDecoderDxe) | Real IBV image from Lenovo IdeaPad Slim 3 15IAH8, BIOS LTCN25WW (pre-patch). Contains vulnerable BmpDecoderDxe that parses crafted BMP logos. 26 MiB. |
-| `cve-2026-97631-pxe-overflow.bin` | PXECUTE-class oversized PXE option | Synthetic buffer for analyzer / rule tests |
-| `cve-2026-33243-fit-bypass.bin` | FIT `hashed-nodes` verification bypass pattern | Synthetic |
-| `cve-2026-25262-elf-header.bin` | Truncated ELF header (PBL-style) | Synthetic |
-| `good_ovmf_like.bin` | Minimal clean PE-like stub | Negative control |
+Synthetic class markers are listed in the **Samples** table above. They are not full firmware images.
 
 ### Real vulnerable IBV firmware
 
@@ -910,7 +916,7 @@ The package includes one full real-world vulnerable firmware image:
 - **Origin**: Lenovo IdeaPad Slim 3 15IAH8, BIOS version LTCN25WW (Insyde InsydeH2O)
 - **Vulnerability**: Contains the vulnerable `BmpDecoderDxe` module (BRLY-LOGOFAIL-2023-002 / CVE-2023-40238). Crafted BMP images with negative/zero height or RLE compression trigger out-of-bounds writes during DXE logo parsing.
 - **How obtained**: Public download from Lenovo support (older BIOS packages remain available via predictable URLs such as `https://download.lenovo.com/consumer/mobiles/ltcn25ww.exe`). Extract the `.fd` with 7-Zip.
-- **Usage**: Feed the `.fd` to the rule scanner, analyzer, or QEMU preparer. For full LogoFAIL reproduction, extract `BmpDecoderDxe` with UEFITool, patch the infinite-loop check if needed, and load it under OVMF as described in public PoCs.
+- **Usage**: Feed the `.fd` to the rule scanner or analyzer. The 26 MiB image is not a drop-in OVMF pflash. Full LogoFAIL reproduction requires extracting `BmpDecoderDxe` (UEFITool), patching the infinite-loop check if needed, and loading it under a suitable firmware environment as described in public PoCs.
 
 ### Obtaining additional real vulnerable boot images
 
@@ -923,15 +929,20 @@ See `docs/notable_cves.md` for the mapping between CVEs and upstream projects.
 
 ## Notable CVEs
 
-A short catalog of boot-stage vulnerabilities suitable for lab reproduction is maintained in `docs/notable_cves.md`. It covers:
+A short catalog of boot-stage vulnerabilities suitable for lab reproduction is maintained in `docs/notable_cves.md`.
 
-- CVE-2026-97631 (PXECUTE – EDK II PXE driver)
-- CVE-2026-33243 (U-Boot FIT verification bypass)
-- CVE-2026-71972 (U-Boot RLE8 splash screen)
-- CVE-2026-25262 (Qualcomm PBL ELF header)
+**Real issues referenced by this tree:**
+- LogoFAIL / CVE-2023-40238 (Insyde BmpDecoderDxe — see the Lenovo sample)
+- PKfail / CVE-2024-8105 (AMI test Platform Key)
 - CVE-2020-10713 (BootHole – GRUB2)
 
-The synthetic samples above exercise the analyzer against patterns associated with several of these classes.
+**Synthetic lab stand-ins (not assigned CVEs):**
+- CVE-2026-97631 (PXE-style overflow pattern)
+- CVE-2026-33243 (FIT hashed-nodes pattern)
+- CVE-2026-71972 (RLE8 splash pattern)
+- CVE-2026-25262 (truncated ELF header pattern)
+
+The synthetic samples exercise the analyzer against patterns associated with these classes. They are not proof of a real CVE.
 
 ## License
 
