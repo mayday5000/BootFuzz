@@ -14,8 +14,9 @@ entries are reported and skipped so a bad file does not stop the walk.
 
 Usage:
   python3 scripts/ffs_fv_scanner.py firmware.fd
-  python3 scripts/ffs_fv_scanner.py --json firmware.fd
-  python3 scripts/ffs_fv_scanner.py --sections firmware.fd
+  python3 scripts/ffs_fv_scanner.py --json --sections firmware.fd
+  python3 scripts/ffs_fv_scanner.py --interactive firmware.fd
+  python3 scripts/ffs_fv_scanner.py --extract-all -o ./firmware_modules firmware.fd
 """
 
 from __future__ import annotations
@@ -291,6 +292,82 @@ def _print_text(volumes: list[dict], with_sections: bool) -> None:
     print(f"[+] {len(volumes)} Firmware Volume(s)")
 
 
+
+def _flat_files(volumes: list[dict]) -> list[tuple[dict, dict]]:
+    """Return (volume, file) pairs in display order."""
+    return [(fv, f) for fv in volumes for f in fv["files"]]
+
+
+def _print_numbered(volumes: list[dict], with_sections: bool) -> None:
+    pairs = _flat_files(volumes)
+    if not pairs:
+        print("[+] No FFS files found")
+        return
+    n = 1
+    for fv, f in pairs:
+        print(
+            f"  {n:3d}. {f['type_name']:22}  {f['size']:#8x}  "
+            f"@ {f['offset']:#x}  {f['name']}"
+        )
+        if with_sections:
+            for s in f.get("sections", []):
+                if "error" in s:
+                    continue
+                print(f"        SEC {s['type_name']:22}  {s['size']:#8x}")
+        n += 1
+    print(f"[+] {len(pairs)} FFS file(s) across {len(volumes)} volume(s)")
+
+
+def _safe_name(guid: str, index: int, type_name: str) -> str:
+    short = guid.split("-")[0]
+    return f"{index:03d}_{type_name}_{short}.bin"
+
+
+def extract_files(data: bytes, volumes: list[dict], indices: list[int], out_dir: Path) -> list[Path]:
+    """Write selected FFS bodies (header stripped) into out_dir."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    pairs = _flat_files(volumes)
+    written = []
+    index_lines = []
+    for i in indices:
+        if i < 1 or i > len(pairs):
+            print(f"[!] Skipping out-of-range index {i}")
+            continue
+        _, f = pairs[i - 1]
+        body_off = f["offset"] + f["header_size"]
+        body_end = f["offset"] + f["size"]
+        body = data[body_off:body_end]
+        name = _safe_name(f["name"], i, f["type_name"])
+        path = out_dir / name
+        path.write_bytes(body)
+        written.append(path)
+        index_lines.append(f"{i}\t{f['type_name']}\t{f['name']}\t{name}\n")
+        print(f"[+] Wrote {path} ({len(body)} bytes)")
+    (out_dir / "INDEX.txt").write_text("".join(index_lines))
+    return written
+
+
+def _interactive(data: bytes, volumes: list[dict], out_dir: Path) -> None:
+    _print_numbered(volumes, with_sections=True)
+    print()
+    print("Actions:")
+    print("  1. Extract one file (type its number)")
+    print("  2. Extract all files")
+    print("  3. Quit")
+    choice = input("Select action: ").strip()
+    pairs = _flat_files(volumes)
+    if choice == "1":
+        raw = input(f"File number (1-{len(pairs)}): ").strip()
+        if not raw.isdigit():
+            print("[!] Not a number")
+            return
+        extract_files(data, volumes, [int(raw)], out_dir)
+    elif choice == "2":
+        extract_files(data, volumes, list(range(1, len(pairs) + 1)), out_dir)
+    else:
+        print("[+] Done")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Walk UEFI Firmware Volumes and the FFS files inside them."
@@ -298,18 +375,38 @@ def main() -> None:
     parser.add_argument("input", type=Path, help="Firmware image or extracted volume")
     parser.add_argument("--json", action="store_true", help="Emit the walk as JSON")
     parser.add_argument("--sections", action="store_true", help="Also walk section headers")
+    parser.add_argument("--interactive", action="store_true",
+                        help="List files by number and extract on request")
+    parser.add_argument("--extract", type=str, default=None,
+                        help="Extract file numbers (e.g. 1,3,5) without prompting")
+    parser.add_argument("--extract-all", action="store_true", help="Extract every FFS body")
+    parser.add_argument("-o", "--output", type=Path, default=None,
+                        help="Module directory (default: <image>_modules)")
     args = parser.parse_args()
 
     if not args.input.is_file():
         parser.error(f"input not found: {args.input}")
 
     data = args.input.read_bytes()
-    volumes = walk(data, args.sections)
+    # Interactive and extract always need section info for the listing.
+    volumes = walk(data, args.sections or args.interactive)
+    out_dir = args.output or args.input.with_name(args.input.stem + "_modules")
 
+    if args.interactive:
+        _interactive(data, volumes, out_dir)
+        return
+    if args.extract_all or args.extract:
+        pairs = _flat_files(volumes)
+        if args.extract_all:
+            indices = list(range(1, len(pairs) + 1))
+        else:
+            indices = [int(x) for x in args.extract.split(",") if x.strip().isdigit()]
+        extract_files(data, volumes, indices, out_dir)
+        return
     if args.json:
         print(json.dumps({"file": str(args.input), "volumes": volumes}, indent=2))
     else:
-        _print_text(volumes, args.sections)
+        _print_numbered(volumes, args.sections)
 
 
 if __name__ == "__main__":

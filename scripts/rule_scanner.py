@@ -104,6 +104,8 @@ Output:
     parser.add_argument("--quiet", action="store_true", help="Only print matches, no summary")
     parser.add_argument("--json", action="store_true", help="Emit matches as a JSON list")
     parser.add_argument("--list-rules", action="store_true", help="List loaded rule names and exit")
+    parser.add_argument("--dir", type=Path, default=None,
+                        help="Scan every file in this directory (after an extract)")
     return parser
 
 
@@ -116,28 +118,39 @@ def main() -> None:
             name = rule.get("meta", {}).get("name", "unknown")
             print(name)
         return
-    if args.input is None:
-        parser.error("input is required unless --list-rules is set")
-
-    if not args.input.is_file():
-        parser.error(f"input not found: {args.input}")
+    if args.input is None and args.dir is None:
+        parser.error("input or --dir is required unless --list-rules is set")
     if not args.rules.exists():
         parser.error(f"rules path not found: {args.rules}")
 
-    data = args.input.read_bytes()
     rules = load_rules(args.rules)
     if not rules:
         parser.error("no rules loaded")
 
-    total_hits = 0
-    for rule in rules:
-        hits = match_rule(data, rule)
-        for h in hits:
-            print(h)
-            total_hits += 1
+    targets = []
+    if args.dir is not None:
+        if not args.dir.is_dir():
+            parser.error(f"not a directory: {args.dir}")
+        targets = sorted(p for p in args.dir.iterdir() if p.is_file() and p.name != "INDEX.txt")
+    if args.input is not None:
+        if not args.input.is_file():
+            parser.error(f"input not found: {args.input}")
+        targets.append(args.input)
+    if not targets:
+        parser.error("no files to scan")
 
-    if not args.quiet:
-        print(f"[+] Scanned {args.input.name} against {len(rules)} rule(s); {total_hits} match(es)")
+    total_hits = 0
+    for target in targets:
+        data = target.read_bytes()
+        file_hits = 0
+        for rule in rules:
+            hits = match_rule(data, rule)
+            for h in hits:
+                print(f"{target.name}: {h}")
+                file_hits += 1
+                total_hits += 1
+        if not args.quiet:
+            print(f"[+] Scanned {target.name} against {len(rules)} rule(s); {file_hits} match(es)")
 
     sys.exit(0 if total_hits else 1)
 

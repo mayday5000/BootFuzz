@@ -132,3 +132,45 @@ def test_firmware_key_rule_hits_pem():
     for rule in load_rules(ROOT / "rules"):
         hits.extend(match_rule(data, rule))
     assert any("FIRMWARE-KEY" in h.upper() or "BEGIN" in h.upper() for h in hits)
+
+
+def test_extract_writes_module():
+    import struct
+    import uuid
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        name = uuid.UUID("12345678-1234-5678-1234-56789abcdef0").bytes_le
+        section = bytes((8, 0, 0, 0x19)) + b"DATA"
+        ffs_size = 24 + len(section)
+        ffs = name + struct.pack("<H", 0) + bytes([0x01, 0x00]) + bytes((ffs_size, 0, 0)) + bytes([0xF8]) + section
+        header = bytearray(0x48)
+        header[0x10:0x20] = uuid.UUID("8c8ce578-8a3d-4f1c-9935-896185c32dd3").bytes_le
+        struct.pack_into("<Q", header, 0x20, 0x48 + len(ffs))
+        header[0x28:0x2C] = b"_FVH"
+        struct.pack_into("<H", header, 0x30, 0x48)
+        header[0x37] = 2
+        blob = td / "fw.bin"
+        blob.write_bytes(bytes(header) + ffs)
+        out = td / "mods"
+        r = subprocess.run(
+            [sys.executable, str(SCRIPTS / "ffs_fv_scanner.py"),
+             "--extract", "1", "-o", str(out), str(blob)],
+            capture_output=True, text=True,
+        )
+        assert r.returncode == 0, r.stderr
+        files = list(out.glob("*.bin"))
+        assert len(files) == 1
+        assert (out / "INDEX.txt").is_file()
+
+
+def test_optional_tools_missing():
+    r = subprocess.run(
+        [sys.executable, str(SCRIPTS / "uefi_extract.py"), "/no/such.bin"],
+        capture_output=True, text=True,
+    )
+    assert r.returncode != 0
+    r2 = subprocess.run(
+        [sys.executable, str(SCRIPTS / "binwalk_handoff.py"), "/no/such.bin"],
+        capture_output=True, text=True,
+    )
+    assert r2.returncode != 0

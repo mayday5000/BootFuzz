@@ -626,10 +626,68 @@ Walks UEFI Firmware Volumes and the FFS files inside them. It parses the PI Firm
 | `input` (positional) | Firmware image or extracted volume |
 | `--json` | Emit the volume/file/section tree as JSON |
 | `--sections` | Also walk section headers inside each FFS file |
+| `--interactive` | Number the files and extract on request |
+| `--extract N[,M]` | Extract those file numbers without prompting |
+| `--extract-all` | Extract every FFS body |
+| `-o DIR` | Module directory (default `<image>_modules`) |
+
+Listing:
+
+```text
+    1. RAW                         0x20  @ 0x48  12345678-1234-5678-1234-56789abcdef0
+[+] 1 FFS file(s) across 1 volume(s)
+```
+
+Extract:
 
 ```bash
-python3 scripts/ffs_fv_scanner.py samples/lenovo_ideapad_slim3_15iah8_ltcn25ww_vulnerable.fd
-python3 scripts/ffs_fv_scanner.py --sections --json samples/lenovo_ideapad_slim3_15iah8_ltcn25ww_vulnerable.fd
+python3 scripts/ffs_fv_scanner.py --extract 1 -o ./fw_modules firmware.fd
+# [+] Wrote ./fw_modules/001_RAW_12345678.bin (8 bytes)
+```
+
+Interactive:
+
+```text
+Actions:
+  1. Extract one file (type its number)
+  2. Extract all files
+  3. Quit
+Select action: 1
+File number (1-12): 4
+```
+
+Bodies are written with the FFS header stripped. `INDEX.txt` maps each number to its GUID and filename. Feed the directory to the rule scanner:
+
+```bash
+python3 scripts/rule_scanner.py --rules rules/ --dir ./fw_modules
+```
+
+### uefi_extract.py
+
+Optional hand-off to `UEFIExtract` (UEFITool). Use it when you need decompressed PE32/TE modules. If the tool is not on `PATH` the script exits 2 and points you at the built-in walker.
+
+| Option | Purpose |
+|--------|---------|
+| `input` | Firmware image |
+| `-o DIR` | Dump directory (default `<image>_uefi`) |
+
+```bash
+python3 scripts/uefi_extract.py firmware.fd -o ./fw_uefi
+```
+
+### binwalk_handoff.py
+
+Optional first pass for mixed or unknown blobs (router dumps, SPI images that are not a clean UEFI volume). If `binwalk` is not on `PATH` the script exits 2.
+
+| Option | Purpose |
+|--------|---------|
+| `input` | Firmware or flash dump |
+| `--extract` | Also carve (`-e`) |
+| `-o DIR` | Working directory (default `<image>_binwalk`) |
+
+```bash
+python3 scripts/binwalk_handoff.py router.bin
+python3 scripts/binwalk_handoff.py --extract router.bin -o ./router_carved
 ```
 
 ### gdb_load_symbol.py
@@ -1099,6 +1157,8 @@ BootFuzz/
 │   ├── prepare_qemu_repro.sh      # Build interactive QEMU lab
 │   ├── rule_scanner.py            # YAML rule matcher
 │   ├── simple_fuzzer.py           # Mutational fuzzer + AFL++/libAFL hand-off
+│   ├── uefi_extract.py            # Optional UEFIExtract hand-off
+│   ├── binwalk_handoff.py         # Optional binwalk first pass
 │   ├── uefi_key_tool.py           # PK / KEK / db / dbx material builder
 │   └── verify_pkfail.py           # Local + optional online PKfail check
 └── tests/                         # Unit and effectiveness tests
