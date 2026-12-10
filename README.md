@@ -1,6 +1,6 @@
 # BootFuzz
 
-Boot Image Analysis, Fuzzing, and Exploitation Lab for Offensive Security Researchers (Capstone, Keystone, Ghidra, QEMU, libAFL, ROPgadget)
+Boot Image Analysis, Fuzzing, and Exploitation Lab for Offensive Security Researchers
 
 BootFuzz is a practical toolkit for Offensive Security Researchers. It takes a UEFI Platform/Firmware image, bootloader, router firmware, or extracted module and supports the full loop from initial reconnaissance (rules, disassembly, Ghidra) through mutation, known-pattern detection, crash analysis, ROP-chain construction, and interactive QEMU exploitation.
 
