@@ -377,3 +377,60 @@ def test_ifd_and_nvram_and_pe():
     store[28:] = rec
     recs = parse_nvram(bytes(store))
     assert any(r.get("name") == "PK" and r.get("secure_boot") for r in recs)
+
+
+def test_fv_header_checksum():
+    sys.path.insert(0, str(SCRIPTS))
+    from ffs_fv_scanner import fv_header_checksum_ok
+    # A zeroed header of even length sums to 0.
+    hdr = bytearray(0x48)
+    assert fv_header_checksum_ok(bytes(hdr), 0, 0x48)
+    hdr[0] = 1
+    assert not fv_header_checksum_ok(bytes(hdr), 0, 0x48)
+
+
+def test_ffs_checksum_fixed():
+    sys.path.insert(0, str(SCRIPTS))
+    from ffs_fv_scanner import ffs_checksums
+    # Header checksum ignores bytes 16, 17, 23. File checksum byte is 0xAA
+    # when the checksum attribute is clear and polarity is 1.
+    blob = bytearray(32)
+    blob[17] = 0xAA
+    hdr_ok, data_ok = ffs_checksums(bytes(blob), 24, 0, True)
+    assert data_ok
+    assert hdr_ok  # all other header bytes are 0
+
+
+def test_nested_lzma_walk():
+    import lzma
+    import struct
+    import uuid
+    # Inner UI section, then LZMA-wrap it as a GUID-defined section.
+    ui = "Mod".encode("utf-16le") + b"\x00\x00"
+    ui_sec = bytes((4 + len(ui), 0, 0, 0x15)) + ui
+    comp = lzma.compress(ui_sec, format=lzma.FORMAT_ALONE)
+    guid = uuid.UUID("EE4E5898-3914-4259-9D6E-DC7BD79403CF").bytes_le
+    data_off = 4 + 16 + 2 + 2
+    payload = guid + struct.pack("<HH", data_off, 0) + comp
+    total = 4 + len(payload)
+    section = bytes((total & 0xFF, (total >> 8) & 0xFF, 0, 0x02)) + payload
+    name = uuid.UUID("12345678-1234-5678-1234-56789abcdef0").bytes_le
+    ffs_size = 24 + len(section)
+    ffs = name + struct.pack("<H", 0) + bytes([0x07, 0x00]) + bytes((ffs_size & 0xFF, (ffs_size >> 8) & 0xFF, 0)) + bytes([0xF8]) + section
+    header = bytearray(0x48)
+    header[0x10:0x20] = uuid.UUID("8c8ce578-8a3d-4f1c-9935-896185c32dd3").bytes_le
+    struct.pack_into("<Q", header, 0x20, 0x48 + len(ffs))
+    header[0x28:0x2C] = b"_FVH"
+    header[0x2C:0x30] = (0x800).to_bytes(4, "little")
+    struct.pack_into("<H", header, 0x30, 0x48)
+    header[0x37] = 2
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        blob = td / "fw.bin"
+        blob.write_bytes(bytes(header) + ffs)
+        r = subprocess.run(
+            [sys.executable, str(SCRIPTS / "ffs_fv_scanner.py"), "--sections", str(blob)],
+            capture_output=True, text=True,
+        )
+        assert r.returncode == 0, r.stderr
+        assert "nested=" in r.stdout

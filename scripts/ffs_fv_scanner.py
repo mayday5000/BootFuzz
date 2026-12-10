@@ -212,6 +212,39 @@ def _align_up(value: int, align: int) -> int:
     return (value + align - 1) & ~(align - 1)
 
 
+
+def fv_header_checksum_ok(data: bytes, offset: int, header_length: int) -> bool:
+    """PI FV header checksum: sum of UINT16 words over HeaderLength is 0."""
+    if header_length < 2 or header_length % 2 or offset + header_length > len(data):
+        return False
+    total = 0
+    for i in range(0, header_length, 2):
+        total = (total + struct.unpack_from("<H", data, offset + i)[0]) & 0xFFFF
+    return total == 0
+
+
+def ffs_checksums(blob: bytes, header_size: int, attributes: int, polarity_ff: bool) -> tuple[bool, bool]:
+    """Header checksum (State and IntegrityCheck.File excluded) and data checksum."""
+    if len(blob) < header_size:
+        return False, False
+    hdr = 0
+    for i, b in enumerate(blob[:header_size]):
+        if i in (16, 17, 23):  # IntegrityCheck and State
+            continue
+        hdr = (hdr + b) & 0xFF
+    header_ok = hdr == 0
+    file_cksum = blob[17] if len(blob) > 17 else 0
+    if attributes & 0x40:
+        data_sum = file_cksum
+        for b in blob[header_size:]:
+            data_sum = (data_sum + b) & 0xFF
+        data_ok = data_sum == 0
+    else:
+        expected = 0xAA if polarity_ff else 0x55
+        data_ok = file_cksum == expected
+    return header_ok, data_ok
+
+
 def parse_fv_header(data: bytes, offset: int) -> dict | None:
     """Parse one EFI_FIRMWARE_VOLUME_HEADER. Return None if it does not fit."""
     if offset < 0 or offset + 0x38 > len(data):
@@ -255,6 +288,7 @@ def parse_fv_header(data: bytes, offset: int) -> dict | None:
         "revision": revision,
         "filesystem_guid": fs_guid,
         "block_map": block_map,
+        "header_checksum_ok": fv_header_checksum_ok(data, offset, header_length),
     }
 
 
@@ -353,6 +387,9 @@ def parse_sections(data: bytes, start: int, end: int, depth: int = 0) -> list[di
             if "decompressed_size" in cs:
                 entry["decompressed_size"] = cs["decompressed_size"]
                 entry["_plain"] = cs.get("decompressed")
+                if depth < 2 and cs.get("decompressed"):
+                    plain = cs["decompressed"]
+                    entry["nested"] = parse_sections(plain, 0, len(plain), depth + 1)
             if "error" in cs:
                 entry["error"] = cs["error"]
         if stype == 0x02:
@@ -363,6 +400,12 @@ def parse_sections(data: bytes, start: int, end: int, depth: int = 0) -> list[di
             if "decompressed_size" in gd:
                 entry["decompressed_size"] = gd["decompressed_size"]
                 entry["_plain"] = gd["decompressed"]
+                if depth < 2 and gd.get("decompressed"):
+                    plain = gd["decompressed"]
+                    entry["nested"] = parse_sections(plain, 0, len(plain), depth + 1)
+                    inner = parse_fv_header(plain, 0)
+                    if inner:
+                        entry["nested_fv"] = 0
             if "error" in gd:
                 entry["error"] = gd["error"]
             if "note" in gd:
@@ -413,6 +456,10 @@ def walk(data: bytes, with_sections: bool) -> list[dict]:
                 ffs["sections"] = parse_sections(data, body, ffs["offset"] + ffs["size"])
             polarity_ff = bool(fv["attributes"] & 0x800)
             ffs["status"] = file_status(ffs["state"], polarity_ff)
+            blob = data[ffs["offset"]:ffs["offset"] + ffs["size"]]
+            hdr_ok, data_ok = ffs_checksums(blob, ffs["header_size"], ffs["attributes"], polarity_ff)
+            ffs["header_checksum_ok"] = hdr_ok
+            ffs["data_checksum_ok"] = data_ok
             if ffs["status"] != "ACTIVE" and not with_sections:
                 pass
             files.append(ffs)
@@ -430,6 +477,7 @@ def _print_text(volumes: list[dict], with_sections: bool) -> None:
         print(
             f"[+] FV @ {fv['offset']:#x}  length={fv['fv_length']:#x}  "
             f"header={fv['header_length']:#x}  rev={fv['revision']}  "
+            f"hdr_cksum={'ok' if fv.get('header_checksum_ok') else 'bad'}  "
             f"fs={fv['filesystem_guid']}"
         )
         for f in fv["files"]:
@@ -466,6 +514,8 @@ def _print_numbered(volumes: list[dict], with_sections: bool) -> None:
         extra = ""
         if f.get("status") and f["status"] != "ACTIVE":
             extra = f"  <{f['status']}>"
+        if f.get("header_checksum_ok") is False or f.get("data_checksum_ok") is False:
+            extra += "  [BAD_CKSUM]"
         ui = ""
         for s in f.get("sections", []):
             if s.get("ui_name"):
@@ -487,6 +537,8 @@ def _print_numbered(volumes: list[dict], with_sections: bool) -> None:
                     extra = f"  {s['processing']}"
                 if s.get("decompressed_size"):
                     extra += f"  plain={s['decompressed_size']:#x}"
+                if s.get("nested"):
+                    extra += f"  nested={len(s['nested'])}"
                 print(f"        SEC {s['type_name']:22}  {s['size']:#8x}{extra}")
         n += 1
     print(f"[+] {len(pairs)} FFS file(s) across {len(volumes)} volume(s)")
