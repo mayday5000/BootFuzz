@@ -434,3 +434,21 @@ def test_nested_lzma_walk():
         )
         assert r.returncode == 0, r.stderr
         assert "nested=" in r.stdout
+
+
+def test_afl_harness_and_fallback():
+    sample = ROOT / "samples" / "good_ovmf_like.bin"
+    r = subprocess.run(
+        [sys.executable, str(SCRIPTS / "afl_harness.py"), str(sample)],
+        capture_output=True, text=True,
+    )
+    assert r.returncode == 0
+    with tempfile.TemporaryDirectory() as td:
+        r2 = subprocess.run(
+            [sys.executable, str(SCRIPTS / "simple_fuzzer.py"),
+             str(sample), "-n", "1", "--afl", "--afl-seconds", "1", "-o", td],
+            capture_output=True, text=True,
+        )
+        assert r2.returncode == 0
+        assert "AFL++" in r2.stdout
+        assert (Path(td) / "afl_in" / "seed.bin").is_file()

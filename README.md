@@ -10,7 +10,7 @@ Technologies used:
 - **Keystone** for assembling textual stubs into binary payloads
 - **Ghidra** (headless or manual) for loading boot images and modules with the correct processor config
 - **QEMU** system emulation (x86_64, AArch64, ARM, RISC-V, MIPS, PowerPC, SPARC) for interactive labs with GDB, logging, and memory dumps
-- **libAFL / AFL++ hand-off** — `scripts/simple_fuzzer.py` generates simple mutants only; `--afl` / `--libafl` print a command for an external harness (BootFuzz does not link against libAFL or AFL++)
+- **AFL++** — `scripts/simple_fuzzer.py --afl` launches `afl-fuzz` in dumb mode against `scripts/afl_harness.py` (the FV/FFS walker) when AFL++ is installed. libAFL is a library; `--libafl` launches a binary only if `libafl-fuzz` is on PATH
 - **ROP tools** — ROPgadget, ropper, pwntools, and optional exrop for gadget search and chain generation
 - **FwHunt-style YAML rules** for matching LogoFAIL, PKfail, FIT, SMM, DXE, and related patterns
 - **PI Firmware Volume / FFS walker** (`scripts/ffs_fv_scanner.py`) for listing, checksums, nested decompress, and module extraction
@@ -57,7 +57,7 @@ Architecture is either supplied explicitly (`--arch` / `-a`) or auto-detected fr
 
 - **Capstone disassembly** – windowed disassembly around a fault offset for x86_64, i386, aarch64, arm, thumb, riscv64, riscv32, mips, mipsel, mips64, mips64el, ppc, ppc64, sparc, and sh4. Markdown + JSON reports.
 - **Keystone assembly** – `scripts/assemble_payload.py` turns textual assembly into a binary payload for any supported architecture. Used when you need a hand-written stub or shellcode-style input.
-- **libAFL / AFL++ hand-off** – `scripts/simple_fuzzer.py` only generates simple mutants. `--afl` / `--libafl` print a command for an external harness; BootFuzz does not link against libAFL or AFL++. The QEMU lab can serve as the execution environment for that external harness.
+- **AFL++** – `scripts/simple_fuzzer.py --afl` prepares a seed directory and runs `afl-fuzz -n` against the in-tree FV/FFS harness for `--afl-seconds`. If `afl-fuzz` is missing it prints the command. libAFL has no standard CLI.
 - **QEMU image emulation** – `scripts/prepare_qemu_repro.sh` builds an interactive lab (GDB stub, serial logging, memory dump) for the selected architecture. aarch64 virt and riscv64 virt support virtualization and early-boot analysis; mips malta and ppc cover common router and IoT boards.
 - **Ghidra target reversing / analysis** – `scripts/ghidra_loader.py` is aimed at boot images and extracted modules (the code that parses untrusted input). It auto-detects or accepts an architecture, writes a processor config, and can invoke Ghidra headless when `GHIDRA_HOME` is set. Payload analysis is supported but secondary.
 - **YAML rule scanner** – FwHunt-style matching for LogoFAIL, PKfail, FIT, SMM callout, DXE protocol, option ROM, and signature-list patterns.
@@ -192,7 +192,7 @@ If a rule hits, jump to step 4 with a matching payload. Otherwise continue.
 **2. Generate mutants**
 ```bash
 python3 scripts/simple_fuzzer.py router.bin -n 200 -o ./mutants
-python3 scripts/simple_fuzzer.py router.bin --afl                  # print external command
+python3 scripts/simple_fuzzer.py router.bin --afl --afl-seconds 60
 ```
 
 **3. Analyze a crash or interesting offset**
@@ -289,7 +289,7 @@ The analyzer, assembler, Ghidra loader, and QEMU lab accept an architecture para
 
 ### Mutational Fuzzer
 
-`scripts/simple_fuzzer.py` creates simple mutated copies of a seed. It does not link against AFL++ or libAFL; `--afl` / `--libafl` only print an external command. Full options are in **Tools and Options Reference**.
+`scripts/simple_fuzzer.py` creates simple mutated copies of a seed. `--afl` launches AFL++ in dumb mode against `scripts/afl_harness.py` when `afl-fuzz` is installed. Full options are in **Tools and Options Reference**.
 
 ### Rule Scanner
 
@@ -785,8 +785,10 @@ Creates mutated copies of a seed binary for testing parsers.
 | `-o` / `--output DIR` | Destination directory | Created if missing |
 | `--intensity F` | Fraction of bytes to flip | 0.0–1.0, default 0.05 |
 | `--seed-rng N` | Reproducible random sequence | Same seed + same intensity always yields the same mutants |
-| `--afl` | Print an AFL++ hand-off command | Does not run AFL++; BootFuzz does not link against it |
-| `--libafl` | Print a libAFL hand-off command | Does not run libAFL |
+| `--afl` | Launch `afl-fuzz` in dumb mode against `afl_harness.py` | Prints the command if AFL++ is not installed |
+| `--afl-seconds N` | How long to run `afl-fuzz` | Default 30 |
+| `--afl-target CMD` | Override the harness | Default is the FV/FFS walker |
+| `--libafl` | Launch `libafl-fuzz` if it is on PATH | libAFL itself is a library, not a CLI |
 
 **Examples**
 
