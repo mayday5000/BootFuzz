@@ -453,7 +453,7 @@ External ROP tools worth installing for fuller results:
 
 Higher-level builder that ties gadget search, interesting-function discovery, and final byte-buffer emission together.
 
-It calls the same Capstone scan used by `generate_rop.py`, looks for common UEFI/boot function names (`SetVariable`, `AllocatePool`, `LocateProtocol`, `SmmCommunicate`, …) as ASCII and UTF-16LE strings, then emits a best-effort chain for a chosen goal.
+It calls the same Capstone scan used by `generate_rop.py`, looks for common UEFI/boot function names (`SetVariable`, `AllocatePool`, `LocateProtocol`, `SmmCommunicate`, …) as ASCII and UTF-16LE strings, then emits a best-effort chain for a chosen goal. Pass `--interactive` to have the script list common variables, discovered functions, or SMM targets and let you pick by number.
 
 ```bash
 # Just list gadgets and interesting functions
@@ -466,7 +466,14 @@ python3 scripts/build_rop_payload.py router.bin --arch x86_64 --goal setvariable
 python3 scripts/build_rop_payload.py router.bin --goal call --call-target 0x401234 -o ./rop_out
 
 # Append shellcode
+
 python3 scripts/build_rop_payload.py router.bin --goal shellcode --shellcode sc.bin -o ./rop_out
+
+# Interactive mode: the script lists options and you type a number
+python3 scripts/build_rop_payload.py router.bin --goal setvariable --interactive -o ./rop_out
+python3 scripts/build_rop_payload.py router.bin --goal call --interactive -o ./rop_out
+python3 scripts/build_rop_payload.py router.bin --goal smm --interactive -o ./rop_out
+
 ```
 
 Outputs:

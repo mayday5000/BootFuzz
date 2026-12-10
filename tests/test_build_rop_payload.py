@@ -113,3 +113,30 @@ def test_cli_call_goal_emits_bin():
         assert r.returncode == 0, r.stderr
         assert (out / "final_payload.bin").is_file()
         assert (out / "final_payload.bin").stat().st_size > 0
+
+
+def test_interactive_helpers_importable():
+    from build_rop_payload import (
+        interactive_setvariable,
+        interactive_smm,
+        interactive_call,
+        COMMON_VARIABLES,
+    )
+    assert len(COMMON_VARIABLES) >= 5
+    # interactive_call with empty list
+    assert interactive_call([]) is None
+
+
+def test_cli_smm_goal_noninteractive():
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        mod = td / "mod.bin"
+        mod.write_bytes(b"SmmCommunicate" + b"\\xc3" * 8)
+        out = td / "out"
+        r = subprocess.run(
+            [sys.executable, str(SCRIPTS / "build_rop_payload.py"),
+             str(mod), "--goal", "smm", "-o", str(out)],
+            capture_output=True, text=True, timeout=60,
+        )
+        assert r.returncode == 0, r.stderr
+        assert (out / "final_payload.bin").is_file()
