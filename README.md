@@ -296,17 +296,37 @@ These let you focus mutation on high-value parsers (logos, PXE, FIT, signature l
 ```
 BootFuzz/
 ├── README.md
+├── LICENSE
 ├── Makefile
 ├── deploy.sh
 ├── deploy.ps1
-│   ├── analyze_crash.py
-│   ├── simple_fuzzer.py
-│   └── rule_scanner.py
-│   └── prepare_qemu_repro.sh
-├── samples/
-├── rules/
+├── assets/
+│   ├── architecture.jpg
+│   ├── lab-flow.jpg
+│   ├── qemu-exploit-env.jpg
+│   └── ghidra-analysis.jpg
 ├── docs/
-└── assets/
+├── keys/                          # CERT/CC AMI test Platform Keys
+├── rules/                         # FwHunt-style YAML rules
+├── samples/                       # synthetic + real vulnerable images
+│   └── qemu_disks/
+├── scripts/
+│   ├── analyze_crash.py
+│   ├── assemble_payload.py
+│   ├── build_rop_payload.py       # interactive ROP / SetVariable / call / SMM builder
+│   ├── byte_reader.py
+│   ├── check_qemu_disks.sh
+│   ├── generate_exploit.py
+│   ├── generate_payload.py
+│   ├── generate_qemu_disks.sh
+│   ├── generate_rop.py
+│   ├── ghidra_loader.py
+│   ├── prepare_qemu_repro.sh
+│   ├── rule_scanner.py
+│   ├── simple_fuzzer.py
+│   ├── uefi_key_tool.py           # PK / KEK / db / dbx material
+│   └── verify_pkfail.py
+└── tests/
 ```
 
 ## Sample Boot Images
@@ -340,59 +360,6 @@ The package includes one full real-world vulnerable firmware image:
 4. Point BootFuzz’s analyzer, rule scanner, or QEMU preparer at the resulting binary.
 
 See `docs/notable_cves.md` for the mapping between CVEs and upstream projects.
-
-## Usage Examples
-
-All tools accept an output directory and create it under the current working directory when you supply a relative path.  
-Run any tool with `--help` for the full option list.
-
-### Discovery workflow (unknown offset)
-
-When you have just extracted a boot image from a device you normally do not know a fault offset in advance. Typical steps:
-
-1. Generate mutants or feed the image to an external fuzzer.
-2. Observe crashes or interesting behaviour in the fuzzer/emulator log; that log supplies the faulting offset.
-3. Run the analyzer with the discovered offset (or omit `--offset` for an exploratory disassembly from the start of the file).
-
-Exploratory disassembly (no offset required):
-```bash
-python3 scripts/analyze_crash.py samples/cve-2026-97631-pxe-overflow.bin --report ./reports/explore.md
-```
-
-Disassembly around a known fault offset (obtained from a fuzzer or emulator):
-```bash
-python3 scripts/analyze_crash.py samples/cve-2026-97631-pxe-overflow.bin --offset 0x20 --report ./reports/pxe.md
-```
-
-### Generate mutants
-
-```bash
-python3 scripts/simple_fuzzer.py samples/cve-2026-97631-pxe-overflow.bin -n 5 -o ./mutants
-```
-
-A mutant is a randomly modified copy of the seed, useful only as a test input.
-
-### Rule-based scan
-
-```bash
-python3 scripts/rule_scanner.py --rules rules/ samples/cve-2026-97631-pxe-overflow.bin
-```
-
-### Prepare and run a QEMU reproduction
-
-```bash
-./scripts/prepare_qemu_repro.sh -o ./qemu_repro samples/cve-2026-97631-pxe-overflow.bin samples/cve-2026-97631-pxe-overflow.bin
-cd ./qemu_repro
-./run_qemu.sh
-```
-
-The session is interactive, a GDB stub listens on port 1234, and output is logged to `qemu_serial.log`. While QEMU is running you can request a guest memory dump with:
-
-```bash
-echo 'dump-guest-memory guest_crash.dump' | nc 127.0.0.1 4444
-```
-
-`README_REPRO.md` inside the generated directory contains the full explanation.
 
 ## Notable CVEs
 
@@ -436,32 +403,6 @@ python3 -m pip install --user capstone
 make test
 ```
 
-
-## Usage Examples
-
-All tools print comprehensive help with `python3 scripts/<tool>.py --help` or `./scripts/prepare_qemu_repro.sh` (no arguments).
-
-### Analyze a sample (Capstone report)
-
-**Input:**
-```bash
-python3 scripts/analyze_crash.py samples/known_issue_pxe_overflow.bin --offset 0x20 --report /tmp/pxe_report.md
-```
-
-**Output (console):**
-```
-[+] Markdown report written to /tmp/pxe_report.md
-[+] JSON report written to /tmp/pxe_report.json
-```
-
-**Output (Markdown excerpt):**
-```markdown
-# BootFuzz Crash Report
-
-- **Module**: `known_issue_pxe_overflow.bin`
-- **Fault Offset**: `0x20`
-- **Input Size**: 516 bytes
-- **Disassembly Window**: 0x10 – 0x60
 
 ## Disassembly (Capstone, x86_64)
 
@@ -604,7 +545,59 @@ python3 scripts/build_rop_payload.py router.bin --goal shellcode --shellcode sc.
 python3 scripts/build_rop_payload.py router.bin --goal setvariable --interactive -o ./rop_out
 python3 scripts/build_rop_payload.py router.bin --goal call --interactive -o ./rop_out
 python3 scripts/build_rop_payload.py router.bin --goal smm --interactive -o ./rop_out
+```
 
+**What the prompts look like**
+
+`--goal setvariable --interactive`
+```
+UEFI variable to set:
+  1. PK            – Platform Key (Secure Boot root)
+  2. KEK           – Key Exchange Key
+  3. db            – Authorized signature database
+  4. dbx           – Forbidden signature database
+  5. BootOrder     – Boot order list
+  6. Boot0000      – First boot entry
+  7. SecureBoot    – Secure Boot enable flag
+  8. SetupMode     – Setup mode flag
+  9. Custom        – Type your own variable name
+Select number: 1
+
+Vendor GUID:
+  1. 8BE4DF61-93CA-11D2-AA0D-00E098032B8C  – EFI Global Variable
+  2. D719B2CB-3D3A-4596-A3BC-DAD00E67656F  – EFI Image Security Database
+  3. Custom
+Select number: 1
+
+Attributes:
+  1. 0x7  – NV | BS | RT (non-volatile, boot + runtime)
+  ...
+
+Material for PK:
+  1. I already have a key/cert/.db file
+  2. Use the built-in AMI test Platform Key (PK only)
+  3. Generate a placeholder test blob for me
+  4. Skip (no file)
+```
+Your choices (and any generated key material) are written into `README_ROP_PAYLOAD.txt`.
+
+`--goal call --interactive`
+```
+Interesting functions found:
+  1. SetVariable    @ file offset 0x0012ab40
+  2. AllocatePool   @ file offset 0x0008f210
+  3. SmmCommunicate @ file offset 0x000a1100
+  4. LocateProtocol @ file offset 0x000b2200
+Select number to use as call target: 2
+```
+The chosen file offset becomes the placeholder call target (with a clear warning that it is not the real function pointer).
+
+`--goal smm --interactive`
+```
+SMM target:
+  1. SmmCommunicate  – Call SmmCommunicate (needs communicate buffer)
+  2. Custom          – Supply your own SMM entry address
+Communicate buffer size (decimal, Enter for 0x100): 256
 ```
 
 Outputs:
