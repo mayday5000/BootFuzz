@@ -262,3 +262,65 @@ def test_guid_defined_lzma_extract():
         assert r.returncode == 0, r.stderr
         body = next(out.glob("*.bin")).read_bytes()
         assert body == plain
+
+
+def test_efi_and_tiano_uniform():
+    sys.path.insert(0, str(SCRIPTS))
+    from efi_decompress import decompress_efi, decompress_tiano
+
+    def build(text, pbit):
+        bits = []
+        def put(val, n):
+            for i in range(n - 1, -1, -1):
+                bits.append((val >> i) & 1)
+        put(len(text), 16)
+        put(0, 5); put(0, 5)
+        put(0, 9); put(text[0], 9)
+        put(0, pbit); put(0, pbit)
+        while len(bits) % 8:
+            bits.append(0)
+        body = bytearray()
+        for i in range(0, len(bits), 8):
+            b = 0
+            for j in range(8):
+                b = (b << 1) | bits[i + j]
+            body.append(b)
+        return len(body).to_bytes(4, "little") + len(text).to_bytes(4, "little") + bytes(body)
+
+    plain = b"Z" * 8
+    assert decompress_efi(build(plain, 4)) == plain
+    assert decompress_tiano(build(plain, 5)) == plain
+
+
+def test_brotli_guid_section():
+    import brotli
+    import struct
+    import uuid
+    plain = b"BROTLI-MODULE-BYTES"
+    comp = brotli.compress(plain)
+    guid = uuid.UUID("3D532050-5CDA-4FD0-879E-0F7F630D5AFB").bytes_le
+    data_off = 4 + 16 + 2 + 2
+    payload = guid + struct.pack("<HH", data_off, 0) + comp
+    total = 4 + len(payload)
+    section = bytes((total & 0xFF, (total >> 8) & 0xFF, 0, 0x02)) + payload
+    name = uuid.UUID("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee").bytes_le
+    ffs_size = 24 + len(section)
+    ffs = name + struct.pack("<H", 0) + bytes([0x07, 0x00]) + bytes((ffs_size & 0xFF, (ffs_size >> 8) & 0xFF, 0)) + bytes([0xF8]) + section
+    header = bytearray(0x48)
+    header[0x10:0x20] = uuid.UUID("8c8ce578-8a3d-4f1c-9935-896185c32dd3").bytes_le
+    struct.pack_into("<Q", header, 0x20, 0x48 + len(ffs))
+    header[0x28:0x2C] = b"_FVH"
+    struct.pack_into("<H", header, 0x30, 0x48)
+    header[0x37] = 2
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        blob = td / "fw.bin"
+        blob.write_bytes(bytes(header) + ffs)
+        out = td / "mods"
+        r = subprocess.run(
+            [sys.executable, str(SCRIPTS / "ffs_fv_scanner.py"),
+             "--extract", "1", "-o", str(out), str(blob)],
+            capture_output=True, text=True,
+        )
+        assert r.returncode == 0, r.stderr
+        assert next(out.glob("*.bin")).read_bytes() == plain

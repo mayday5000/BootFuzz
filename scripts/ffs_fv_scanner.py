@@ -23,10 +23,16 @@ from __future__ import annotations
 
 import argparse
 import lzma
+try:
+    import brotli
+except ImportError:
+    brotli = None
 import json
 import struct
 import uuid
 from pathlib import Path
+
+from efi_decompress import decompress_efi, decompress_tiano
 
 FV_SIG = b"_FVH"
 FV_HEADER_MIN = 0x38  # up to Reserved; block map follows HeaderLength
@@ -81,19 +87,70 @@ def _guid_defined(data: bytes, pos: int, header_size: int, total: int) -> dict:
     if data_off < header_size or pos + data_off > pos + total:
         return info
     payload = data[pos + data_off:pos + total]
+    plain = None
     if guid in (GUID_LZMA, GUID_LZMA_F86):
         plain = _try_lzma(payload)
-        if plain is not None:
-            info["decompressed_size"] = len(plain)
-            info["decompressed"] = plain
-        else:
+        if plain is None:
             info["error"] = "lzma_failed"
+    elif guid == GUID_TIANO:
+        plain = decompress_tiano(payload)
+        if plain is None:
+            info["error"] = "tiano_failed"
+    elif guid == GUID_BROTLI:
+        plain = _try_brotli(payload)
+        if plain is None:
+            info["error"] = "brotli_failed"
     elif guid == GUID_CRC32:
         info["note"] = "checksum only, payload is clear"
-    elif guid == GUID_TIANO:
-        info["note"] = "Tiano compression is not implemented; use UEFIExtract"
-    elif guid == GUID_BROTLI:
-        info["note"] = "Brotli is not implemented; use UEFIExtract"
+    if plain is not None:
+        info["decompressed_size"] = len(plain)
+        info["decompressed"] = plain
+    return info
+
+
+def _try_brotli(payload: bytes) -> bytes | None:
+    """Decompress a Brotli GUID-defined payload. Tries raw, then a size prefix."""
+    if brotli is None or len(payload) < 2:
+        return None
+    candidates = [payload]
+    if len(payload) > 4:
+        candidates.append(payload[4:])
+    if len(payload) > 8:
+        candidates.append(payload[8:])
+    for blob in candidates:
+        try:
+            return brotli.decompress(blob)
+        except Exception:
+            continue
+    return None
+
+
+def _compression_section(data: bytes, pos: int, header_size: int, total: int) -> dict:
+    """EFI_SECTION_COMPRESSION: type 0 is stored, type 1 is EFI standard."""
+    info = {}
+    base = pos + header_size
+    if base + 5 > pos + total:
+        return info
+    orig = struct.unpack_from("<I", data, base)[0]
+    ctype = data[base + 4]
+    payload = data[base + 5:pos + total]
+    info["compression_type"] = ctype
+    if ctype == 0:
+        info["decompressed"] = payload[:orig] if orig <= len(payload) else payload
+        info["decompressed_size"] = len(info["decompressed"])
+        info["processing"] = "STORED"
+    elif ctype == 1:
+        # The EFI standard payload carries its own CompSize/OrigSize header.
+        plain = decompress_efi(payload)
+        if plain is None and len(payload) >= 8:
+            plain = decompress_efi(payload)
+        if plain is not None:
+            info["decompressed"] = plain
+            info["decompressed_size"] = len(plain)
+            info["processing"] = "EFI"
+        else:
+            info["error"] = "efi_failed"
+            info["processing"] = "EFI"
     return info
 
 
@@ -274,6 +331,15 @@ def parse_sections(data: bytes, start: int, end: int, depth: int = 0) -> list[di
             inner = parse_fv_header(data, pos + header_size)
             if inner:
                 entry["nested_fv"] = inner["offset"]
+        if stype == 0x01:
+            cs = _compression_section(data, pos, header_size, total)
+            if cs.get("processing"):
+                entry["processing"] = cs["processing"]
+            if "decompressed_size" in cs:
+                entry["decompressed_size"] = cs["decompressed_size"]
+                entry["_plain"] = cs.get("decompressed")
+            if "error" in cs:
+                entry["error"] = cs["error"]
         if stype == 0x02:
             gd = _guid_defined(data, pos, header_size, total)
             entry["processing"] = gd.get("processing")

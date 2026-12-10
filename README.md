@@ -66,6 +66,7 @@ Architecture is either supplied explicitly (`--arch` / `-a`) or auto-detected fr
 - **CVE-tailored payload generator** – reproducible lab inputs when a real fuzzer crash is not yet available.
 - **Flash / ROM splicing** – `scripts/craft_attack_flash.py` writes a payload into a template at a chosen offset.
 - **Module extraction** – `ffs_fv_scanner.py --interactive` lists FFS files by number and writes bodies into `<image>_modules`. `uefi_extract.py` hands the image to UEFIExtract when it is installed. `binwalk_handoff.py` is the first pass for mixed blobs.
+- **Section decompression** – LZMA, EFI/Tiano, and Brotli GUID-defined sections are decoded when the codec is available.
 - **Firmware Volume walk** – `scripts/ffs_fv_scanner.py` parses PI FV headers and walks FFS files (and sections with `--sections`).
 - **GDB symbol helper** – `scripts/gdb_load_symbol.py` prints an `add-symbol-file` line for the QEMU lab.
 - **Idempotent deploy scripts** – install multi-arch QEMU, Capstone, Keystone, and related Platform/Firmware only if missing.
@@ -99,7 +100,7 @@ Requires [Homebrew](https://brew.sh). The script installs QEMU via `brew` and Ca
 ### Manual
 
 ```bash
-python3 -m pip install --user capstone keystone-engine pyyaml
+python3 -m pip install --user capstone keystone-engine brotli pyyaml
 ```
 
 ## Building and Running Tests
@@ -623,7 +624,7 @@ python3 scripts/craft_attack_flash.py samples/rom_flash/rom1.bin payload.bin -o 
 
 ### ffs_fv_scanner.py
 
-Walks UEFI Firmware Volumes and the FFS files inside them. It parses the PI Firmware Volume header (`_FVH`, length, block map, optional extended header), then walks 8-byte-aligned `EFI_FFS_FILE_HEADER` / `EFI_FFS_FILE_HEADER2` entries. With `--sections` it also walks `EFI_COMMON_SECTION_HEADER` entries inside each file. GUID-defined LZMA sections (`EE4E5898-…`) are decompressed with the standard library; the extract path writes the plain bytes when decompression succeeds. Tiano and Brotli sections are identified and left to UEFIExtract. Truncated or corrupt entries are reported and skipped.
+Walks UEFI Firmware Volumes and the FFS files inside them. It parses the PI Firmware Volume header (`_FVH`, length, block map, optional extended header), then walks 8-byte-aligned `EFI_FFS_FILE_HEADER` / `EFI_FFS_FILE_HEADER2` entries. With `--sections` it also walks `EFI_COMMON_SECTION_HEADER` entries inside each file. GUID-defined sections are decompressed when the codec is known: LZMA (`EE4E5898-…`) via the standard library, Tiano (`A31280AD-…`) and EFI standard compression (section type 0x01, type 1) via `scripts/efi_decompress.py`, and Brotli (`3D532050-…`) when the `brotli` package is installed. The extract path writes the plain bytes when decompression succeeds. CRC32 guided sections are noted as cleartext. Truncated or corrupt entries are reported and skipped.
 
 | Option | Purpose |
 |--------|---------|
@@ -1152,6 +1153,7 @@ BootFuzz/
 │   ├── byte_reader.py             # Bounds-checked reader used by parsers and tests
 │   ├── check_qemu_disks.sh        # Verify ready-made QEMU disks exist
 │   ├── craft_attack_flash.py      # Splice a payload into a flash template
+│   ├── efi_decompress.py          # EFI standard and Tiano decompressors
 │   ├── ffs_fv_scanner.py          # Walk FV/FFS volumes and extract modules
 │   ├── gdb_load_symbol.py         # Emit a GDB add-symbol-file command
 │   ├── generate_exploit.py        # Turn a payload into a delivery helper
