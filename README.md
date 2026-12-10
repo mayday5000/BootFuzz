@@ -56,6 +56,7 @@ Architecture is either supplied explicitly (`--arch` / `-a`) or auto-detected fr
 - **Ghidra target reversing / analysis** – `scripts/ghidra_loader.py` is aimed at boot images and extracted modules (the code that parses untrusted input). It auto-detects or accepts an architecture, writes a processor config, and can invoke Ghidra headless when `GHIDRA_HOME` is set. Payload analysis is supported but secondary.
 - **YAML rule scanner** – FwHunt-style matching for LogoFAIL, PKfail, FIT, SMM callout, DXE protocol, option ROM, and signature-list patterns.
 - **Platform Key / PKfail key management and verification** – the `keys/` directory contains the CERT/CC distributed AMI test Platform Key certificates (`AmiTestPk00.p7`–`AmiTestPk03.p7` and related content). `scripts/verify_pkfail.py` performs local string matching for the well-known “DO NOT TRUST” / “AMI Test PK” indicators inside a firmware image or extracted PK variable, and can optionally attempt an online check against Binarly’s pk.fail service. This supports detection and research of CVE-2024-8105 / VU#455367 style default-key issues before or during deeper analysis.
+- **ROP payload builder** – `scripts/build_rop_payload.py` combines gadget search, interesting-function discovery (`SetVariable`, `AllocatePool`, …), and final byte-buffer emission for goals such as `setvariable`, `call`, `write_mem`, or `shellcode`.
 - **Exploit helper generator** – PXE injector plus non-PXE branches (LogoFAIL image, FIT, SMM/DXE, bootloader, generic) and ROP chain generation (`--type rop` stages a helper; `scripts/generate_rop.py` searches gadgets via Capstone and optional ROPgadget/ropper, then writes a chain stub).
 - **CVE-tailored payload generator** – reproducible lab inputs when a real fuzzer crash is not yet available.
 - **Idempotent deploy scripts** – install multi-arch QEMU, Capstone, Keystone, and related Platform/Firmware only if missing.
@@ -445,6 +446,46 @@ External ROP tools worth installing for fuller results:
 - [ropper](https://github.com/sashs/Ropper) — Capstone-based, supports x86/ARM/MIPS/PPC/SPARC
 - pwntools `ROP` class (x86/x64)
 - [exrop](https://github.com/d4em0n/exrop) (symbolic, x86-64)
+
+
+
+### scripts/build_rop_payload.py
+
+Higher-level builder that ties gadget search, interesting-function discovery, and final byte-buffer emission together.
+
+It calls the same Capstone scan used by `generate_rop.py`, looks for common UEFI/boot function names (`SetVariable`, `AllocatePool`, `LocateProtocol`, `SmmCommunicate`, …) as ASCII and UTF-16LE strings, then emits a best-effort chain for a chosen goal.
+
+```bash
+# Just list gadgets and interesting functions
+python3 scripts/build_rop_payload.py router.bin --arch mips --goal list -o ./rop_out
+
+# Try to build a chain that calls SetVariable (you still replace the real address)
+python3 scripts/build_rop_payload.py router.bin --arch x86_64 --goal setvariable -o ./rop_out
+
+# Call a concrete address you already know
+python3 scripts/build_rop_payload.py router.bin --goal call --call-target 0x401234 -o ./rop_out
+
+# Append shellcode
+python3 scripts/build_rop_payload.py router.bin --goal shellcode --shellcode sc.bin -o ./rop_out
+```
+
+Outputs:
+- `interesting_functions.txt` – name hits and file offsets
+- `rop/` – full gadget report from `generate_rop.py`
+- `final_payload.bin` – the byte buffer (when `--goal` is not `list`)
+- `README_ROP_PAYLOAD.txt` – explanation of what was built and the next commands
+
+**What you can actually exploit** once you have a control-flow hijack, a delivery method, and gadgets depends entirely on the image:
+
+| Goal | Needs in the image | Typical result |
+|------|--------------------|----------------|
+| `setvariable` | Runtime Services `SetVariable` (or a callable pointer to it) | Persist a boot entry, clear or replace the Platform Key, disable Secure Boot |
+| `call` | Any useful function address | Reuse existing firmware logic (protocol install, memory copy, …) |
+| `write_mem` | A store / mov gadget | Patch a return address, a function pointer, or a security flag |
+| `shellcode` | Executable landing zone or a stack pivot | Run arbitrary code you supply |
+| SMM path | `SmmCommunicate` reachable | Attempt a callout into SMM if the interface is present |
+
+The builder never claims the chain is correct; it gives you a starting buffer and documents the missing pieces (real function pointers, missing pop gadgets, NX, etc.). You still feed `final_payload.bin` to `generate_exploit.py` and `prepare_qemu_repro.sh` exactly like any other payload.
 
 
 ### scripts/ghidra_loader.py
