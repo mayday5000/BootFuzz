@@ -2,7 +2,7 @@
 
 Boot Image Analysis, Fuzzing, and Exploitation Lab for Offensive Security Researchers
 
-BootFuzz is a practical toolkit for Offensive Security Researchers. It takes a UEFI Platform/Firmware image, bootloader, router firmware, or extracted module and supports reconnaissance, mutation, crash analysis, optional ROP-buffer construction, and QEMU lab delivery. It does not automatically find vulnerabilities or emit ready-to-run exploits.
+BootFuzz is a practical toolkit for Offensive Security Researchers. It takes a UEFI Platform/Firmware image, bootloader, router firmware, or extracted module and supports volume walking, module extraction, reconnaissance, mutation, crash analysis, optional ROP-buffer construction, and QEMU lab delivery. It does not automatically find vulnerabilities or emit ready-to-run exploits.
 
 Technologies used:
 
@@ -13,13 +13,16 @@ Technologies used:
 - **libAFL / AFL++ hand-off** — `scripts/simple_fuzzer.py` generates simple mutants only; `--afl` / `--libafl` print a command for an external harness (BootFuzz does not link against libAFL or AFL++)
 - **ROP tools** — ROPgadget, ropper, pwntools, and optional exrop for gadget search and chain generation
 - **FwHunt-style YAML rules** for matching LogoFAIL, PKfail, FIT, SMM, DXE, and related patterns
+- **PI Firmware Volume / FFS walker** (`scripts/ffs_fv_scanner.py`) for listing and extracting modules from a volume
+- **UEFIExtract / Binwalk hand-off** — optional external tools for decompressed PE32 extraction and mixed-blob carving
 
 ## Purpose
 
 Boot-stage code runs with high privileges and before most host defenses exist. Successful exploitation at this layer can yield persistence that survives OS reinstalls, Secure Boot bypasses, or early code execution. BootFuzz is built to help a researcher:
 
 - Quickly inspect an unknown boot image or router firmware extracted from a device.
-- Match the image against known vulnerability patterns (LogoFAIL, PKfail, FIT, SMM, option ROM, signature lists).
+- Walk Firmware Volumes, list FFS files, and extract module bodies into a directory for the other tools.
+- Match the image (or an extracted module directory) against known vulnerability patterns (LogoFAIL, PKfail, FIT, SMM, option ROM, signature lists).
 - Generate mutated inputs or CVE-class seeds that stress parsers.
 - Disassemble faulting regions (Capstone) or load the image in Ghidra for deeper reversing.
 - Build ROP chains and Secure Boot variable material when a control-flow hijack is available.
@@ -1149,7 +1152,7 @@ BootFuzz/
 │   ├── byte_reader.py             # Bounds-checked reader used by parsers and tests
 │   ├── check_qemu_disks.sh        # Verify ready-made QEMU disks exist
 │   ├── craft_attack_flash.py      # Splice a payload into a flash template
-│   ├── ffs_fv_scanner.py          # Find _FVH Firmware Volume signatures
+│   ├── ffs_fv_scanner.py          # Walk FV/FFS volumes and extract modules
 │   ├── gdb_load_symbol.py         # Emit a GDB add-symbol-file command
 │   ├── generate_exploit.py        # Turn a payload into a delivery helper
 │   ├── generate_payload.py        # CVE-class seed generator

@@ -152,7 +152,7 @@ def generate_report(analysis: dict, output_path: Path) -> None:
     lines.append("## Next Steps")
     lines.append("")
     lines.append("1. Feed the crashing input to `scripts/prepare_qemu_repro.sh` to obtain a ready-to-run QEMU directory.")
-    lines.append("2. Optionally run `src/rule_scanner.py` against the same module for known-CVE pattern matching.")
+    lines.append("2. Optionally run `scripts/rule_scanner.py --rules rules/` against the same module for known-pattern matching.")
 
     output_path.write_text("\n".join(lines) + "\n")
     print(f"[+] Markdown report written to {output_path}")
@@ -245,7 +245,6 @@ def _analyze_one(path: Path, args, report: Path) -> None:
     analysis["module"] = path.name
     generate_report(analysis, report)
     report.with_suffix(".json").write_text(json.dumps(analysis, indent=2) + "\n")
-    print(f"[+] Report written to {report}")
 
 
 def main() -> None:

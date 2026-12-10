@@ -187,3 +187,43 @@ def test_analyze_dir():
         )
         assert r.returncode == 0, r.stderr
         assert (td / "mod.md").is_file()
+
+
+def test_rule_scanner_dir():
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        (td / "hit.bin").write_bytes(b"-----BEGIN CERTIFICATE-----\n")
+        (td / "INDEX.txt").write_text("skip\n")
+        r = subprocess.run(
+            [sys.executable, str(SCRIPTS / "rule_scanner.py"),
+             "--rules", str(ROOT / "rules"), "--dir", str(td), "--quiet"],
+            capture_output=True, text=True,
+        )
+        assert "hit.bin" in r.stdout
+
+
+def test_uefi_extract_missing_tool_exit():
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        blob = td / "fw.bin"
+        blob.write_bytes(b"x")
+        r = subprocess.run(
+            [sys.executable, str(SCRIPTS / "uefi_extract.py"), str(blob)],
+            capture_output=True, text=True,
+            env={**dict(**__import__("os").environ), "PATH": "/usr/bin:/bin"},
+        )
+        # exit 2 when UEFIExtract is absent; any non-zero is acceptable if PATH still finds it
+        assert r.returncode != 0 or "UEFIExtract" in r.stdout
+
+
+def test_ffs_rejects_truncated_header():
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        blob = td / "bad.bin"
+        blob.write_bytes(b"\x00" * 0x28 + b"_FVH" + b"\x00" * 4)
+        r = subprocess.run(
+            [sys.executable, str(SCRIPTS / "ffs_fv_scanner.py"), "--json", str(blob)],
+            capture_output=True, text=True,
+        )
+        assert r.returncode == 0
+        assert '"volumes": []' in r.stdout
