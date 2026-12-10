@@ -43,6 +43,7 @@ def test_ffs_scanner_walks_volume():
         header[0x10:0x20] = uuid.UUID("8c8ce578-8a3d-4f1c-9935-896185c32dd3").bytes_le
         struct.pack_into("<Q", header, 0x20, fv_len)
         header[0x28:0x2C] = b"_FVH"
+        header[0x2C:0x30] = (0x800).to_bytes(4, "little")
         struct.pack_into("<H", header, 0x30, header_len)
         header[0x37] = 2
         struct.pack_into("<II", header, 0x40, 0, 0)
@@ -147,6 +148,7 @@ def test_extract_writes_module():
         header[0x10:0x20] = uuid.UUID("8c8ce578-8a3d-4f1c-9935-896185c32dd3").bytes_le
         struct.pack_into("<Q", header, 0x20, 0x48 + len(ffs))
         header[0x28:0x2C] = b"_FVH"
+        header[0x2C:0x30] = (0x800).to_bytes(4, "little")
         struct.pack_into("<H", header, 0x30, 0x48)
         header[0x37] = 2
         blob = td / "fw.bin"
@@ -247,6 +249,7 @@ def test_guid_defined_lzma_extract():
     header[0x10:0x20] = uuid.UUID("8c8ce578-8a3d-4f1c-9935-896185c32dd3").bytes_le
     struct.pack_into("<Q", header, 0x20, 0x48 + len(ffs))
     header[0x28:0x2C] = b"_FVH"
+    header[0x2C:0x30] = (0x800).to_bytes(4, "little")
     struct.pack_into("<H", header, 0x30, 0x48)
     header[0x37] = 2
     with tempfile.TemporaryDirectory() as td:
@@ -310,6 +313,7 @@ def test_brotli_guid_section():
     header[0x10:0x20] = uuid.UUID("8c8ce578-8a3d-4f1c-9935-896185c32dd3").bytes_le
     struct.pack_into("<Q", header, 0x20, 0x48 + len(ffs))
     header[0x28:0x2C] = b"_FVH"
+    header[0x2C:0x30] = (0x800).to_bytes(4, "little")
     struct.pack_into("<H", header, 0x30, 0x48)
     header[0x37] = 2
     with tempfile.TemporaryDirectory() as td:
@@ -324,3 +328,52 @@ def test_brotli_guid_section():
         )
         assert r.returncode == 0, r.stderr
         assert next(out.glob("*.bin")).read_bytes() == plain
+
+
+def test_ifd_and_nvram_and_pe():
+    sys.path.insert(0, str(SCRIPTS))
+    from uefi_image import inspect_executable, parse_ifd, parse_nvram, ui_name
+
+    # IFD at 0x10
+    rom = bytearray(0x2000)
+    rom[0x10:0x14] = b"\x5A\xA5\xF0\x0F"
+    # FLMAP0: FRBA = 1 (-> 0x10), NR = 1
+    rom[0x14:0x18] = (1 << 16 | 1 << 24).to_bytes(4, "little")
+    # region 1 at FRBA 0x10: base 0, limit 0
+    rom[0x14:0x18] = (0x10 << 16).to_bytes(4, "little")
+    # put a region entry at frba=0x10 — conflict with sig. Use base 0.
+    # Rebuild cleanly.
+    rom = bytearray(0x3000)
+    rom[0x10:0x14] = b"\x5A\xA5\xF0\x0F"
+    rom[0x14:0x18] = (2 << 16).to_bytes(4, "little")  # FRBA = 2 -> 0x20
+    rom[0x20:0x24] = (0).to_bytes(4, "little")  # region 0 unused-ish
+    rom[0x24:0x28] = (0x0000 | (0x0001 << 16)).to_bytes(4, "little")  # base 0 limit 1
+    regs = parse_ifd(bytes(rom))
+    assert regs, regs
+
+    # UI name
+    assert ui_name("Hi\x00".encode("utf-16le")) == "Hi"
+
+    # PE32 minimal
+    pe = bytearray(0x80)
+    pe[0:2] = b"MZ"
+    pe[0x3C:0x40] = (0x40).to_bytes(4, "little")
+    pe[0x40:0x44] = b"PE\x00\x00"
+    pe[0x44:0x46] = (0x8664).to_bytes(2, "little")
+    pe[0x58:0x5A] = (0x10B).to_bytes(2, "little")
+    info = inspect_executable(0x10, bytes(pe))
+    assert info and info["arch"] == "x64"
+
+    # VSS store with one PK variable
+    name = "PK".encode("utf-16le") + b"\x00\x00"
+    rec = bytearray(36 + len(name))
+    rec[0:2] = (0x55AA).to_bytes(2, "little")
+    rec[12:16] = len(name).to_bytes(4, "little")
+    rec[20:36] = b"\x11" * 16
+    rec[36:] = name
+    store = bytearray(28 + len(rec))
+    store[0:4] = b"VSS2"
+    store[4:8] = len(store).to_bytes(4, "little")
+    store[28:] = rec
+    recs = parse_nvram(bytes(store))
+    assert any(r.get("name") == "PK" and r.get("secure_boot") for r in recs)

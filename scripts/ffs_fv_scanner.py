@@ -33,6 +33,10 @@ import uuid
 from pathlib import Path
 
 from efi_decompress import decompress_efi, decompress_tiano
+from uefi_image import (
+    file_status, guid_name, inspect_executable, load_guid_names,
+    parse_ifd, parse_nvram, ui_name,
+)
 
 FV_SIG = b"_FVH"
 FV_HEADER_MIN = 0x38  # up to Reserved; block map follows HeaderLength
@@ -290,6 +294,7 @@ def parse_ffs(data: bytes, offset: int, fv_end: int) -> dict | None:
         "size": total,
         "header_size": header_size,
         "large": large,
+        "status": file_status(state, False),
     }
 
 
@@ -327,6 +332,16 @@ def parse_sections(data: bytes, start: int, end: int, depth: int = 0) -> list[di
             "large": large,
         }
         # Nested FV image: recurse one level so the caller sees the inner volume.
+        payload = data[pos + header_size:pos + total]
+        if stype == 0x15:
+            name = ui_name(payload)
+            if name:
+                entry["ui_name"] = name
+        if stype in (0x10, 0x12):
+            exe = inspect_executable(stype, payload)
+            if exe:
+                entry["executable"] = exe
+                entry["_pe"] = payload
         if stype == 0x17 and depth < 2:
             inner = parse_fv_header(data, pos + header_size)
             if inner:
@@ -396,6 +411,10 @@ def walk(data: bytes, with_sections: bool) -> list[dict]:
             if with_sections and ffs["type"] != 0xF0:
                 body = ffs["offset"] + ffs["header_size"]
                 ffs["sections"] = parse_sections(data, body, ffs["offset"] + ffs["size"])
+            polarity_ff = bool(fv["attributes"] & 0x800)
+            ffs["status"] = file_status(ffs["state"], polarity_ff)
+            if ffs["status"] != "ACTIVE" and not with_sections:
+                pass
             files.append(ffs)
             pos = ffs["offset"] + ffs["size"]
         fv["files"] = files
@@ -444,9 +463,20 @@ def _print_numbered(volumes: list[dict], with_sections: bool) -> None:
         return
     n = 1
     for fv, f in pairs:
+        extra = ""
+        if f.get("status") and f["status"] != "ACTIVE":
+            extra = f"  <{f['status']}>"
+        ui = ""
+        for s in f.get("sections", []):
+            if s.get("ui_name"):
+                ui = f"  {s['ui_name']}"
+                break
+            if s.get("executable") and not ui:
+                exe = s["executable"]
+                ui = f"  {exe['format']} {exe['arch']}"
         print(
             f"  {n:3d}. {f['type_name']:22}  {f['size']:#8x}  "
-            f"@ {f['offset']:#x}  {f['name']}"
+            f"@ {f['offset']:#x}  {f['name']}{ui}{extra}"
         )
         if with_sections:
             for s in f.get("sections", []):
@@ -494,6 +524,17 @@ def extract_files(data: bytes, volumes: list[dict], indices: list[int], out_dir:
         if plain is not None:
             print(f"[+] Decompressed {len(plain)} bytes from {f['name']}")
         written.append(path)
+        # Also write a PE32/TE section when one was recovered.
+        for s in f.get("sections", []):
+            pe = s.get("_pe")
+            if not pe:
+                continue
+            exe = s.get("executable", {})
+            pe_name = path.with_name(path.stem + f"_{exe.get('format', 'PE')}.bin")
+            pe_name.write_bytes(pe)
+            written.append(pe_name)
+            print(f"[+] Wrote {pe_name} ({exe.get('format')} {exe.get('arch')})")
+            break
         index_lines.append(f"{i}\t{f['type_name']}\t{f['name']}\t{name}\n")
         print(f"[+] Wrote {path} ({len(written_bytes)} bytes)")
     (out_dir / "INDEX.txt").write_text("".join(index_lines))
@@ -535,14 +576,45 @@ def main() -> None:
     parser.add_argument("--extract-all", action="store_true", help="Extract every FFS body")
     parser.add_argument("-o", "--output", type=Path, default=None,
                         help="Module directory (default: <image>_modules)")
+    parser.add_argument("--include-deleted", action="store_true",
+                        help="List FFS files marked deleted or incomplete")
+    parser.add_argument("--guids", type=Path, default=None,
+                        help="Optional GUID,name CSV")
+    parser.add_argument("--nvram", action="store_true",
+                        help="Scan for VSS/NVAR stores and print Secure Boot variables")
+    parser.add_argument("--ifd", action="store_true",
+                        help="Parse an Intel Flash Descriptor and list regions")
     args = parser.parse_args()
 
     if not args.input.is_file():
         parser.error(f"input not found: {args.input}")
 
     data = args.input.read_bytes()
+    names = load_guid_names(args.guids)
+    if args.ifd:
+        regions = parse_ifd(data)
+        if not regions:
+            print("[+] No Intel Flash Descriptor")
+        for reg in regions:
+            print(f"[+] IFD {reg['name']:22} @ {reg['base']:#x}  size={reg['size']:#x}")
+    if args.nvram:
+        recs = parse_nvram(data)
+        sb = [r for r in recs if r.get("secure_boot")]
+        print(f"[+] NVRAM records: {len(recs)}  Secure Boot: {len(sb)}")
+        for r in sb:
+            print(f"    {r['store']:4} {r.get('name',''):16} @ {r['offset']:#x}")
     # Interactive and extract always need section info for the listing.
     volumes = walk(data, args.sections or args.interactive or args.extract_all or bool(args.extract))
+    # Attach GUID names and drop deleted files unless requested.
+    for fv in volumes:
+        kept = []
+        for f in fv["files"]:
+            named = guid_name(f["name"], names)
+            if named:
+                f["guid_name"] = named
+            if f.get("status") == "ACTIVE" or args.include_deleted:
+                kept.append(f)
+        fv["files"] = kept
     out_dir = args.output or args.input.with_name(args.input.stem + "_modules")
 
     if args.interactive:

@@ -635,6 +635,10 @@ Walks UEFI Firmware Volumes and the FFS files inside them. It parses the PI Firm
 | `--extract N[,M]` | Extract those file numbers without prompting |
 | `--extract-all` | Extract every FFS body |
 | `-o DIR` | Module directory (default `<image>_modules`) |
+| `--include-deleted` | Also list deleted or incomplete FFS files |
+| `--guids CSV` | Optional GUID,name table |
+| `--nvram` | Scan for VSS/NVAR stores and print Secure Boot variables |
+| `--ifd` | Parse an Intel Flash Descriptor and list regions |
 
 Listing:
 
@@ -666,6 +670,17 @@ Bodies are written with the FFS header stripped. `INDEX.txt` maps each number to
 ```bash
 python3 scripts/rule_scanner.py --rules rules/ --dir ./fw_modules
 ```
+
+
+### uefi_image.py
+
+Helpers used by the volume walker. Not usually run on its own.
+
+- Intel Flash Descriptor region map (`--ifd` on the walker)
+- PE32/PE32+ and TE header summary; extract writes the executable next to the FFS body
+- UTF-16LE UI section names
+- VSS and NVAR variable stores, with Secure Boot names (`PK`, `KEK`, `db`, `dbx`) flagged
+- Built-in GUID names, extended by `--guids CSV`
 
 ### uefi_extract.py
 
@@ -1164,6 +1179,7 @@ BootFuzz/
 │   ├── prepare_qemu_repro.sh      # Build interactive QEMU lab
 │   ├── rule_scanner.py            # YAML rule matcher
 │   ├── simple_fuzzer.py           # Mutational fuzzer + AFL++/libAFL hand-off
+│   ├── uefi_image.py              # IFD, PE/TE, UI names, NVRAM helpers
 │   ├── uefi_extract.py            # Optional UEFIExtract hand-off
 │   ├── binwalk_handoff.py         # Optional binwalk first pass
 │   ├── uefi_key_tool.py           # PK / KEK / db / dbx material builder
