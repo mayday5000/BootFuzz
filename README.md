@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/boot_fuzz_logo.jpg" alt="BootFuzz" width="180">
+</p>
+
 # BootFuzz
 
 Boot Image Analysis, Fuzzing, and Exploitation Lab for Offensive Security Researchers
@@ -1192,7 +1196,8 @@ BootFuzz/
 ├── Makefile                       # Test runner (make test)
 ├── deploy.sh                      # Idempotent Linux and macOS environment bootstrap
 ├── deploy.ps1                     # Idempotent Windows environment bootstrap
-├── assets/                        # Architecture and flow diagrams
+├── assets/                        # Logo and diagrams
+│   ├── boot_fuzz_logo.jpg         # Project logo
 │   ├── architecture.jpg
 │   └── qemu-exploit-env.jpg
 ├── docs/                          # Additional notes (notable CVEs, etc.)
