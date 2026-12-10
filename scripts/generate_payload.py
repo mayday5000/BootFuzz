@@ -5,7 +5,7 @@ CVE-tailored payload generator for BootFuzz.
 Produces a payload.bin that can be fed to generate_exploit.py or used as a
 seed for the mutational fuzzer. Use this when you do not yet have a crashing
 mutant from simple_fuzzer.py and want a lab-ready input that matches a known
-vulnerability class.
+vulnerability class (including lab helpers rop-stub and stack-pivot).
 
 The fuzzer (scripts/simple_fuzzer.py) is the normal source of payload.bin:
 it emits mutant_NNNN.bin files; you select the one that crashed the target

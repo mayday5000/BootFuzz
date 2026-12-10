@@ -787,7 +787,7 @@ Builds an interactive QEMU lab directory.
 | `-o` / `--output DIR` | Lab directory | `./qemu_repro` |
 | `-a` / `--arch ARCH` | Guest architecture | `x86_64` |
 | `-p` / `--gdb-port N` | GDB stub port | 1234 |
-| `-m` / `--memory SIZE` | Guest RAM | 256M |
+| `-m` / `--memory SIZE` | Guest RAM | 512M |
 
 Ports and the exact QEMU line are written to `run_qemu.sh` and `README_REPRO.md`.
 
@@ -981,7 +981,7 @@ BootFuzz/
 ├── README.md                      # This document
 ├── LICENSE                        # MIT License
 ├── Makefile                       # Test runner (make test)
-├── deploy.sh                      # Idempotent Linux environment bootstrap
+├── deploy.sh                      # Idempotent Linux and macOS environment bootstrap
 ├── deploy.ps1                     # Idempotent Windows environment bootstrap
 ├── assets/                        # Architecture and flow diagrams
 │   ├── architecture.jpg
@@ -1015,13 +1015,16 @@ BootFuzz/
 │   └── verify_pkfail.py           # Local + optional online PKfail check
 └── tests/                         # Unit and effectiveness tests
     ├── fixtures/                  # Expected serial logs and markers
-    ├── test_all.py
-    ├── test_build_rop_payload.py
-    ├── test_effectiveness.py
-    ├── test_keys_and_vulns.py
-    ├── test_qemu_exploit.py
-    ├── test_uefi_key_tool.py
-    └── test_vulnerable_images_qemu.py
+    ├── test_all.py                # Broad script/rule smoke tests
+    ├── test_build_rop_payload.py  # ROP builder unit tests
+    ├── test_byte_reader.py        # Bounds-checked reader
+    ├── test_deploy_and_rop_arch.py # macOS deploy branch + ROP arches
+    ├── test_effectiveness.py      # Rule hits and payload markers
+    ├── test_keys_and_vulns.py     # PKfail / LogoFAIL verification
+    ├── test_qemu_disks.py         # check/generate QEMU disk scripts
+    ├── test_qemu_exploit.py       # Differential QEMU serial markers
+    ├── test_uefi_key_tool.py      # PK/KEK/db material helper
+    └── test_vulnerable_images_qemu.py # LogoFAIL / PKfail lab fixtures
 ```
 
 ## Sample Boot Images

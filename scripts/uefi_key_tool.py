@@ -5,6 +5,9 @@ uefi_key_tool.py
 Dedicated helper that prepares UEFI Secure Boot variable material
 (PK, KEK, db, dbx) for use with the ROP payload builder.
 
+Output is a minimal EFI_SIGNATURE_LIST or a raw test-cert copy.
+It is not a valid UEFI authenticated variable.
+
 It can:
 - Wrap an existing certificate or key file into a minimal EFI_SIGNATURE_LIST
 - Emit a placeholder "test" blob when you have no real key
