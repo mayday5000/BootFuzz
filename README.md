@@ -260,16 +260,15 @@ The analyzer, assembler, Ghidra loader, and QEMU lab accept an architecture para
 
 ### Crash Analyzer
 
-- `scripts/byte_reader.py` – bounds-checked reader used by analysis tools and tests.
-- `scripts/analyze_crash.py` – Capstone disassembly report for a boot image or module. Omit `--offset` for an exploratory pass. Supply `--offset` once a fuzzer or emulator has identified a faulting location. Markdown and JSON reports are written.
+`scripts/analyze_crash.py` writes a Capstone disassembly report (Markdown + JSON). `scripts/byte_reader.py` is the bounds-checked reader used by analysis tools. Full options are in **Tools and Options Reference**.
 
 ### Mutational Fuzzer
 
-`scripts/simple_fuzzer.py` creates mutated copies of a seed. Use it to stress image parsers, option buffers, or signature structures before moving to a full coverage-guided fuzzer.
+`scripts/simple_fuzzer.py` creates simple mutated copies of a seed. It does not link against AFL++ or libAFL; `--afl` / `--libafl` only print an external command. Full options are in **Tools and Options Reference**.
 
 ### Rule Scanner
 
-`scripts/rule_scanner.py` matches the binary against YAML rules modelled on the FwHunt style. Current sample rules target LogoFAIL image-parser markers (BMP, PNG, GIF), PKfail-style default keys, FIT image structures, SMM callout heuristics, DXE protocol patterns, option-ROM signatures, and truncated signature-list markers. Add your own rules as you discover new patterns. A rule hit is a heuristic match, not confirmation of a vulnerability.
+`scripts/rule_scanner.py` matches a binary against FwHunt-style YAML rules (LogoFAIL, PKfail, FIT, SMM, DXE, option ROM, signature lists). A hit is a heuristic, not confirmation of a CVE. Full options are in **Tools and Options Reference**.
 
 ### Exploit Helper Generator
 
@@ -342,9 +341,16 @@ See **Common Use Cases Flow** above for end-to-end command sequences (unknown im
 
 ### deploy.sh / deploy.ps1
 
-Idempotent environment bootstrap. Checks for required compilers and the Capstone Python module; installs only what is missing. Run once per machine before using the analyzer or tests.
+Idempotent environment bootstrap. Run once per machine.
 
-### scripts/verify_pkfail.py
+| Script | What it checks / installs if missing |
+|--------|--------------------------------------|
+| `deploy.sh` (Linux) | build-essential, Python 3, Capstone, Keystone, multi-arch QEMU, ROP tools (ROPgadget, ropper, pwntools) |
+| `deploy.ps1` (Windows) | Capstone / Keystone via pip (Python 3 must already be present) |
+
+No flags. Safe to re-run.
+
+### verify_pkfail.py
 
 Local verification of Platform Key material for PKfail (CVE-2024-8105 / VU#455367).  
 Scans a firmware image, extracted PK variable, or certificate file for the well-known AMI test Platform Key subject strings (“DO NOT TRUST”, “AMI Test PK”).  
@@ -357,11 +363,23 @@ python3 scripts/verify_pkfail.py samples/pkfail_test_key.bin
 python3 scripts/verify_pkfail.py --online samples/lenovo_ideapad_slim3_15iah8_ltcn25ww_vulnerable.fd
 ```
 
-### scripts/generate_rop.py
+### generate_rop.py
 
-Searches a boot image or module for simple ROP gadgets (Capstone scan, plus ROPgadget or ropper output when those tools are installed) and writes a chain stub. `scripts/generate_exploit.py --type rop --module <image>` invokes this script automatically.
+Low-level gadget search. Writes `gadgets.txt` and `chain_stub.py`.  
+`generate_exploit.py --type rop --module <image>` calls this script.
 
-External ROP tools worth installing for fuller results:
+| Option | Purpose |
+|--------|---------|
+| `module` (positional) | Boot image or extracted module to scan |
+| `--arch ARCH` | Architecture for the Capstone scan (default `x86_64`) |
+| `-o` / `--output DIR` | Output directory (default `./rop`) |
+| `--limit N` | Max Capstone gadgets to report (default 15) |
+
+```bash
+python3 scripts/generate_rop.py --arch mips router.bin -o ./rop
+```
+
+External tools that improve results (optional):
 
 - [ROPgadget](https://github.com/JonathanSalwan/ROPgadget) — multi-arch gadget search + `--ropchain`
 - [ropper](https://github.com/sashs/Ropper) — Capstone-based, supports x86/ARM/MIPS/PPC/SPARC
@@ -371,10 +389,18 @@ External ROP tools worth installing for fuller results:
 
 
 
-### scripts/uefi_key_tool.py
+### uefi_key_tool.py
 
-Prepares lab material for Secure Boot variables (PK, KEK, db, dbx).  
-It can wrap a certificate you already have, emit a recognizable placeholder, or copy the built-in CERT/CC AMI test Platform Key.
+Prepares lab material for PK / KEK / db / dbx.  
+Output is a minimal `EFI_SIGNATURE_LIST` or a raw copy of a test cert — **not** a valid UEFI authenticated variable.
+
+| Option | Purpose |
+|--------|---------|
+| `--var NAME` | `PK`, `KEK`, `db`, `dbx`, or `custom` (required) |
+| `--input FILE` | Existing cert / .p7 / .der / .db to wrap |
+| `--placeholder` | Emit a recognizable test blob instead |
+| `--use-ami-test-pk` | Copy the built-in CERT/CC AMI test PK (PK only) |
+| `-o` / `--output FILE` | Output path (required) |
 
 ```bash
 # Placeholder test blob
@@ -389,7 +415,7 @@ python3 scripts/uefi_key_tool.py --var PK --use-ami-test-pk -o ./ami_pk.bin
 
 The interactive mode of `build_rop_payload.py` calls this tool automatically when you choose “generate a placeholder” or “use the AMI test key”.
 
-### scripts/build_rop_payload.py
+### build_rop_payload.py
 
 Higher-level builder that ties gadget search, interesting-function discovery, and final byte-buffer emission together.
 
@@ -474,7 +500,7 @@ Outputs:
 - `final_payload.bin` – the byte buffer (when `--goal` is not `list`)
 - `README_ROP_PAYLOAD.txt` – explanation of what was built and the next commands
 
-**What you can actually exploit** once you have a control-flow hijack, a delivery method, and gadgets depends entirely on the image:
+**Intent of each goal** (not a guarantee — you still need a real control-flow hijack and resolved addresses):
 
 | Goal | Needs in the image | Typical result |
 |------|--------------------|----------------|
@@ -487,9 +513,19 @@ Outputs:
 The builder never claims the chain is correct; it gives you a starting buffer and documents the missing pieces (real function pointers, missing pop gadgets, NX, etc.). You still feed `final_payload.bin` to `generate_exploit.py` and `prepare_qemu_repro.sh` exactly like any other payload.
 
 
-### scripts/ghidra_loader.py
+### ghidra_loader.py
 
-Loads a boot image or extracted module into a Ghidra-ready config. Auto-detects architecture or accepts `--arch`, writes a processor config (processor, variant, size, endian), and can invoke Ghidra headless when `GHIDRA_HOME` is set. Primary target is the Platform/Firmware image or module that contains the parser.
+Loads a boot image or extracted module into a Ghidra-ready config. Primary target is the firmware image or module that contains the parser.
+
+| Option | Purpose |
+|--------|---------|
+| `input` (positional) | Boot image or extracted module |
+| `--arch ARCH` | Force architecture (otherwise auto-detect) |
+| `-o FILE` | Processor config JSON (default `ghidra_config.json`) |
+| `--project DIR` | Ghidra project directory for headless import |
+| `GHIDRA_HOME` | Environment variable; if set, headless analyzeHeadless is invoked |
+
+Examples follow below.
 
 ### analyze_crash.py
 
@@ -502,6 +538,8 @@ Disassembles a region of a boot image or module with Capstone and writes Markdow
 | `--window-before N` | Bytes of context before the offset | Default 16 |
 | `--window-after N` | Bytes of context after the offset | Default 64 |
 | `--report FILE` | Markdown report path | JSON is written next to it with `.json` suffix |
+| `--arch ARCH` | Force architecture | Default: auto / x86_64. See Target Architectures |
+| `--ghidra-config FILE` | Also write a Ghidra processor JSON | Optional; used by `ghidra_loader.py` |
 
 **Examples**
 
@@ -539,6 +577,8 @@ Creates mutated copies of a seed binary for testing parsers.
 | `-o` / `--output DIR` | Destination directory | Created if missing |
 | `--intensity F` | Fraction of bytes to flip | 0.0–1.0, default 0.05 |
 | `--seed-rng N` | Reproducible random sequence | Same seed + same intensity always yields the same mutants |
+| `--afl` | Print an AFL++ hand-off command | Does not run AFL++; BootFuzz does not link against it |
+| `--libafl` | Print a libAFL hand-off command | Does not run libAFL |
 
 **Examples**
 
@@ -633,6 +673,9 @@ python3 scripts/generate_payload.py --cve logofail-bmp -o ./logo.bin
 
 ### generate_exploit.py
 
+Turns an existing payload into a delivery helper. The payload file is required. `--module` and `--arch` are only used with `--type rop`.
+
+
 
 Generates an exploit helper from a crashing input or mutant. The `--type` argument selects the delivery branch.
 
@@ -677,6 +720,20 @@ SMM / DXE / bootloader branches follow the same pattern and write a payload bina
 
 Builds an interactive QEMU lab directory.
 
+| Option | Purpose | Default |
+|--------|---------|---------|
+| firmware (positional) | Boot image / .fd | required |
+| payload (positional) | Payload to stage | required |
+| `-o` / `--output DIR` | Lab directory | `./qemu_repro` |
+| `-a` / `--arch ARCH` | Guest architecture | `x86_64` |
+| `-p` / `--gdb-port N` | GDB stub port | 1234 |
+| `-m` / `--memory SIZE` | Guest RAM | 256M |
+
+Ports and the exact QEMU line are written to `run_qemu.sh` and `README_REPRO.md`.
+
+
+Builds an interactive QEMU lab directory.
+
 | Option | Purpose | How it works |
 |--------|---------|--------------|
 | `-o` / `--output DIR` | Lab directory | Default `./qemu_repro` |
@@ -713,7 +770,7 @@ After `cd ./qemu_repro && ./run_qemu.sh` you will see something similar to:
 
 ```
 [*] Starting QEMU (interactive)
-[*] GDB stub listening on tcp::1234
+[*] GDB stub listening on tcp::<port>   # from run_qemu.sh (often 1234)
 [*] Serial + monitor output -> qemu_serial.log
 [*] If the guest panics, a memory dump will be written to guest_crash.dump
 
@@ -726,13 +783,13 @@ All of that text is also appended to `qemu_serial.log`.
 From a second terminal you can request a memory dump at any moment:
 
 ```bash
-echo 'dump-guest-memory guest_crash.dump' | nc 127.0.0.1 4444
+echo 'dump-guest-memory guest_crash.dump' | nc 127.0.0.1 <monitor-port>   # port from run_qemu.sh
 ```
 
 The file `guest_crash.dump` then contains a raw snapshot of guest physical memory.
 
 
-### Ghidra examples
+#### ghidra_loader.py examples
 
 **Analyze a boot image (auto-detect architecture):**
 ```bash
@@ -848,10 +905,13 @@ bash scripts/check_qemu_disks.sh
 
 ## Toolchain Prerequisites
 
-- Python 3.8+ with the `capstone` and `keystone` packages (installed by `deploy.sh` / `deploy.ps1` if missing)
-- Multi-arch QEMU system emulators (installed by the deploy scripts if missing)
-- ROP tools: ROPgadget, ropper, pwntools, and optional exrop (installed by the deploy scripts if missing)
-- Optional: AFL++ / Qiling for coverage-guided fuzzing of real modules
+Installed by `deploy.sh` / `deploy.ps1` when missing (see **Environment & Dependency Installation**):
+
+- Python 3.8+ with `capstone` and `keystone`
+- Multi-arch QEMU system emulators
+- ROP tools: ROPgadget, ropper, pwntools (exrop optional)
+
+Optional and not installed by deploy: AFL++ / Qiling for coverage-guided fuzzing of real modules.
 
 
 ## Directory Layout
@@ -906,7 +966,7 @@ BootFuzz/
 
 ## Sample Boot Images
 
-Synthetic class markers are listed in the **Samples** table above. They are not full firmware images.
+Synthetic class markers are listed in the **Samples** table above (do not duplicate them here). They are not full firmware images.
 
 ### Real vulnerable IBV firmware
 
