@@ -62,6 +62,7 @@ Architecture is either supplied explicitly (`--arch` / `-a`) or auto-detected fr
 - **Exploit helper generator** – PXE injector plus non-PXE branches (LogoFAIL image, FIT, SMM/DXE, bootloader, generic) and ROP chain generation (`--type rop` stages a helper; `scripts/generate_rop.py` searches gadgets via Capstone and optional ROPgadget/ropper, then writes a chain stub).
 - **CVE-tailored payload generator** – reproducible lab inputs when a real fuzzer crash is not yet available.
 - **Flash / ROM splicing** – `scripts/craft_attack_flash.py` writes a payload into a template at a chosen offset.
+- **Module extraction** – `ffs_fv_scanner.py --interactive` lists FFS files by number and writes bodies into `<image>_modules`. `uefi_extract.py` hands the image to UEFIExtract when it is installed. `binwalk_handoff.py` is the first pass for mixed blobs.
 - **Firmware Volume walk** – `scripts/ffs_fv_scanner.py` parses PI FV headers and walks FFS files (and sections with `--sections`).
 - **GDB symbol helper** – `scripts/gdb_load_symbol.py` prints an `add-symbol-file` line for the QEMU lab.
 - **Idempotent deploy scripts** – install multi-arch QEMU, Capstone, Keystone, and related Platform/Firmware only if missing.
@@ -713,6 +714,7 @@ Disassembles a region of a boot image or module with Capstone and writes Markdow
 |--------|---------|--------------|
 | `input` (positional) | Binary to examine | Entire file is read into memory |
 | `--offset OFFSET` | Centre of the disassembly window | Hex (`0x1a4c`) or decimal. Default 0 (exploratory) |
+| `--dir DIR` | Analyze every file in a module directory | One report per file, named from the module |
 | `--window-before N` | Bytes of context before the offset | Default 16 |
 | `--window-after N` | Bytes of context after the offset | Default 64 |
 | `--report FILE` | Markdown report path | JSON is written next to it with `.json` suffix |

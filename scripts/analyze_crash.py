@@ -169,10 +169,10 @@ def build_parser() -> argparse.ArgumentParser:
         epilog="""
 Examples:
   # Exploratory disassembly of a raw image (no known offset)
-  python3 src/analyze_crash.py firmware.bin --report ./reports/explore.md
+  python3 scripts/analyze_crash.py firmware.bin --report ./reports/explore.md
 
   # Disassemble around a fault offset discovered by a fuzzer
-  python3 src/analyze_crash.py firmware.bin --offset 0x1a4c --report ./reports/crash.md
+  python3 scripts/analyze_crash.py firmware.bin --offset 0x1a4c --report ./reports/crash.md
 
 Input:
   Any binary file (UEFI module, firmware volume, or extracted boot image).
@@ -182,7 +182,7 @@ Output:
   - <report>.json machine-readable JSON
 """
     )
-    parser.add_argument("input", type=Path, help="Path to the binary boot image or extracted module")
+    parser.add_argument("input", nargs="?", type=Path, help="Path to the binary boot image or extracted module")
     parser.add_argument(
         "--arch",
         choices=sorted(ARCH_MAP.keys()),
@@ -223,17 +223,17 @@ Output:
         metavar="N",
         help="Bytes to include after the fault offset. Default: 64",
     )
+    parser.add_argument(
+        "--dir",
+        type=Path,
+        default=None,
+        help="Analyze every file in this directory (after an extract). Writes one report per file.",
+    )
     return parser
 
 
-def main() -> None:
-    parser = build_parser()
-    args = parser.parse_args()
-
-    if not args.input.is_file():
-        parser.error(f"input file not found: {args.input}")
-
-    data = args.input.read_bytes()
+def _analyze_one(path: Path, args, report: Path) -> None:
+    data = path.read_bytes()
     arch = args.arch or detect_arch(data)
     analysis = analyze_buffer(
         data,
@@ -242,21 +242,43 @@ def main() -> None:
         window_after=args.window_after,
         arch=arch,
     )
+    analysis["module"] = path.name
+    generate_report(analysis, report)
+    report.with_suffix(".json").write_text(json.dumps(analysis, indent=2) + "\n")
+    print(f"[+] Report written to {report}")
+
+
+def main() -> None:
+    parser = build_parser()
+    args = parser.parse_args()
+
+    if args.input is None and args.dir is None:
+        parser.error("input or --dir is required")
+
+    if args.dir is not None:
+        if not args.dir.is_dir():
+            parser.error(f"not a directory: {args.dir}")
+        files = sorted(p for p in args.dir.iterdir() if p.is_file() and p.name != "INDEX.txt")
+        if not files:
+            parser.error(f"no files in {args.dir}")
+        out_root = args.report.parent if args.report.parent != Path("") else Path(".")
+        out_root.mkdir(parents=True, exist_ok=True)
+        for f in files:
+            _analyze_one(f, args, out_root / f"{f.stem}.md")
+        return
+
+    if not args.input.is_file():
+        parser.error(f"input file not found: {args.input}")
+
+    _analyze_one(args.input, args, args.report)
     if args.ghidra_config:
         cfg = {
             "binary": str(args.input.resolve()),
-            "arch": arch,
+            "arch": args.arch or "auto",
             "auto_detected": args.arch is None,
         }
         args.ghidra_config.write_text(json.dumps(cfg, indent=2) + "\n")
         print(f"[+] Ghidra config written to {args.ghidra_config}")
-    analysis["module"] = args.input.name
-
-    generate_report(analysis, args.report)
-
-    json_path = args.report.with_suffix(".json")
-    json_path.write_text(json.dumps(analysis, indent=2) + "\n")
-    print(f"[+] JSON report written to {json_path}")
 
 
 if __name__ == "__main__":

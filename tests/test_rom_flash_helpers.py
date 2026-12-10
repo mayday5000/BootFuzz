@@ -174,3 +174,16 @@ def test_optional_tools_missing():
         capture_output=True, text=True,
     )
     assert r2.returncode != 0
+
+
+def test_analyze_dir():
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        (td / "mod.bin").write_bytes(b"\x90" * 16)
+        r = subprocess.run(
+            [sys.executable, str(SCRIPTS / "analyze_crash.py"),
+             "--dir", str(td), "--arch", "x86_64", "--report", str(td / "out.md")],
+            capture_output=True, text=True,
+        )
+        assert r.returncode == 0, r.stderr
+        assert (td / "mod.md").is_file()
