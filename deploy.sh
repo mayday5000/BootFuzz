@@ -151,6 +151,12 @@ fi
 chmod +x scripts/*.sh 2>/dev/null || true
 chmod +x scripts/*.py 2>/dev/null || true
 
+if [[ "$(uname -s)" == "Darwin" ]] && command -v brew >/dev/null 2>&1; then
+    brew list afl++ >/dev/null 2>&1 || brew install afl++ || true
+fi
+if [[ -x scripts/build_afl_harness.sh ]]; then
+    bash scripts/build_afl_harness.sh || true
+fi
 echo ""
 echo "Environment ready."
 echo "QEMU binaries present:"

@@ -10,7 +10,7 @@ Technologies used:
 - **Keystone** for assembling textual stubs into binary payloads
 - **Ghidra** (headless or manual) for loading boot images and modules with the correct processor config
 - **QEMU** system emulation (x86_64, AArch64, ARM, RISC-V, MIPS, PowerPC, SPARC) for interactive labs with GDB, logging, and memory dumps
-- **AFL++** — `scripts/simple_fuzzer.py --afl` launches `afl-fuzz` in dumb mode against `scripts/afl_harness.py` (the FV/FFS walker) when AFL++ is installed. libAFL is a library; `--libafl` launches a binary only if `libafl-fuzz` is on PATH
+- **AFL++** — `./deploy.sh` installs AFL++ and builds `scripts/afl_fv_harness` with `afl-clang-fast` when that compiler is present. `--afl` then uses compiler instrumentation, else QEMU mode (`-Q`), else dumb mode
 - **ROP tools** — ROPgadget, ropper, pwntools, and optional exrop for gadget search and chain generation
 - **FwHunt-style YAML rules** for matching LogoFAIL, PKfail, FIT, SMM, DXE, and related patterns
 - **PI Firmware Volume / FFS walker** (`scripts/ffs_fv_scanner.py`) for listing, checksums, nested decompress, and module extraction
@@ -57,7 +57,7 @@ Architecture is either supplied explicitly (`--arch` / `-a`) or auto-detected fr
 
 - **Capstone disassembly** – windowed disassembly around a fault offset for x86_64, i386, aarch64, arm, thumb, riscv64, riscv32, mips, mipsel, mips64, mips64el, ppc, ppc64, sparc, and sh4. Markdown + JSON reports.
 - **Keystone assembly** – `scripts/assemble_payload.py` turns textual assembly into a binary payload for any supported architecture. Used when you need a hand-written stub or shellcode-style input.
-- **AFL++** – `scripts/simple_fuzzer.py --afl` prepares a seed directory and runs `afl-fuzz -n` against the in-tree FV/FFS harness for `--afl-seconds`. If `afl-fuzz` is missing it prints the command. libAFL has no standard CLI.
+- **AFL++** – `scripts/simple_fuzzer.py --afl` runs AFL++ for `--afl-seconds`. Mode order: instrumented C harness (`afl-clang-fast`), QEMU mode, dumb mode. `./deploy.sh` installs AFL++ and builds the harness. libAFL has no standard CLI.
 - **QEMU image emulation** – `scripts/prepare_qemu_repro.sh` builds an interactive lab (GDB stub, serial logging, memory dump) for the selected architecture. aarch64 virt and riscv64 virt support virtualization and early-boot analysis; mips malta and ppc cover common router and IoT boards.
 - **Ghidra target reversing / analysis** – `scripts/ghidra_loader.py` is aimed at boot images and extracted modules (the code that parses untrusted input). It auto-detects or accepts an architecture, writes a processor config, and can invoke Ghidra headless when `GHIDRA_HOME` is set. Payload analysis is supported but secondary.
 - **YAML rule scanner** – FwHunt-style matching for LogoFAIL, PKfail, FIT, SMM callout, DXE protocol, option ROM, and signature-list patterns.
@@ -774,6 +774,16 @@ Larger context window:
 python3 scripts/analyze_crash.py samples/cve-2026-33243-fit-bypass.bin --offset 0x10 --window-before 8 --window-after 128 --report ./reports/fit.md
 ```
 
+### AFL++ modes
+
+| Mode | Flag | When |
+|------|------|------|
+| Instrumented | none | `scripts/afl_fv_harness` built with `afl-clang-fast`. Edge coverage of the FV/FFS walk. Best. |
+| QEMU | `-Q` | `afl-qemu-trace` is installed. Instruments a binary without rebuilding it. |
+| Dumb | `-n` | Neither of the above. Crash-only, no coverage. |
+
+Dumb mode means AFL++ only notices crashes. It does not know which inputs reached new code, so it cannot steer mutations. Compiler instrumentation inserts coverage probes at build time. QEMU mode does the same to an existing binary.
+
 ### simple_fuzzer.py
 
 Creates mutated copies of a seed binary for testing parsers.
@@ -785,7 +795,7 @@ Creates mutated copies of a seed binary for testing parsers.
 | `-o` / `--output DIR` | Destination directory | Created if missing |
 | `--intensity F` | Fraction of bytes to flip | 0.0–1.0, default 0.05 |
 | `--seed-rng N` | Reproducible random sequence | Same seed + same intensity always yields the same mutants |
-| `--afl` | Launch `afl-fuzz` in dumb mode against `afl_harness.py` | Prints the command if AFL++ is not installed |
+| `--afl` | Launch AFL++ against the FV harness | Instrumented, else QEMU (`-Q`), else dumb. Prints the command if AFL++ is missing |
 | `--afl-seconds N` | How long to run `afl-fuzz` | Default 30 |
 | `--afl-target CMD` | Override the harness | Default is the FV/FFS walker |
 | `--libafl` | Launch `libafl-fuzz` if it is on PATH | libAFL itself is a library, not a CLI |

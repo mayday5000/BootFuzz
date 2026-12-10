@@ -452,3 +452,24 @@ def test_afl_harness_and_fallback():
         assert r2.returncode == 0
         assert "AFL++" in r2.stdout
         assert (Path(td) / "afl_in" / "seed.bin").is_file()
+
+
+def test_afl_mode_selection():
+    sys.path.insert(0, str(SCRIPTS))
+    import simple_fuzzer
+    mode, target = simple_fuzzer.select_afl_mode(Path("/no/such/harness"))
+    assert mode in ("dumb", "qemu", "instrumented")
+    assert target
+
+
+def test_c_harness_runs():
+    binary = SCRIPTS / "afl_fv_harness"
+    if not binary.is_file():
+        return
+    sample = ROOT / "samples" / "good_ovmf_like.bin"
+    with tempfile.TemporaryDirectory() as td:
+        dest = Path(td) / "afl_fv_harness"
+        dest.write_bytes(binary.read_bytes())
+        dest.chmod(0o755)
+        r = subprocess.run([str(dest), str(sample)], capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr

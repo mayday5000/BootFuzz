@@ -2,10 +2,9 @@
 """
 Simple mutational fuzzer for BootFuzz.
 
-Generates mutated copies of a seed file. With --afl it prepares an input
-directory and launches afl-fuzz in dumb mode against scripts/afl_harness.py
-(the FV/FFS walker). If afl-fuzz is not installed it prints the command.
-libAFL has no standard CLI; --libafl launches a binary only if one is on PATH.
+Generates mutated copies of a seed file. With --afl it launches AFL++
+against the FV harness, preferring compiler instrumentation, then QEMU
+mode, then dumb mode. If afl-fuzz is not installed it prints the command.
 """
 
 import argparse
@@ -53,7 +52,7 @@ Output:
     parser.add_argument("-n", "--count", type=int, default=10, metavar="N", help="Number of mutants to generate (default: 10)")
     parser.add_argument("-o", "--output", type=Path, default=Path("mutants"), help="Output directory (default: mutants)")
     parser.add_argument("--intensity", type=float, default=0.05, metavar="F", help="Fraction of bytes to flip (default: 0.05)")
-    parser.add_argument("--afl", action="store_true", help="Launch afl-fuzz on this seed (dumb mode)")
+    parser.add_argument("--afl", action="store_true", help="Launch afl-fuzz (instrumented, else QEMU, else dumb)")
     parser.add_argument("--afl-seconds", type=int, default=30, help="How long to run afl-fuzz (default 30)")
     parser.add_argument("--afl-target", default=None, help="Harness command; default is scripts/afl_harness.py")
     parser.add_argument("--libafl", action="store_true", help="Launch a libAFL binary if one is on PATH")
@@ -89,28 +88,56 @@ def main() -> None:
 
 
 
+def select_afl_mode(harness_bin: Path) -> tuple[str, list[str]]:
+    """Pick the strongest available AFL++ mode.
+
+    instrumented: harness built with afl-clang-fast (edge coverage).
+    qemu:         afl-qemu-trace instruments any binary, no rebuild.
+    dumb:         crash-only, no coverage. Last resort.
+    """
+    if harness_bin.is_file() and shutil.which("afl-clang-fast"):
+        return "instrumented", [str(harness_bin)]
+    if harness_bin.is_file() and shutil.which("afl-qemu-trace"):
+        return "qemu", [str(harness_bin)]
+    if shutil.which("afl-qemu-trace"):
+        return "qemu", [sys.executable, str(Path(__file__).with_name("afl_harness.py"))]
+    return "dumb", [sys.executable, str(Path(__file__).with_name("afl_harness.py"))]
+
+
 def _run_afl(args, seed: bytes) -> None:
     """Prepare an AFL input dir and launch afl-fuzz, or print the command."""
     in_dir = args.output / "afl_in"
     out_dir = args.output / "afl_out"
     in_dir.mkdir(parents=True, exist_ok=True)
     (in_dir / "seed.bin").write_bytes(seed)
-    harness = args.afl_target or str(Path(__file__).with_name("afl_harness.py"))
-    target = [sys.executable, harness, "@@"] if args.afl_target is None else [harness, "@@"]
+    harness_bin = Path(__file__).with_name("afl_fv_harness")
+    if args.afl_target:
+        mode, target = "custom", [args.afl_target]
+    else:
+        mode, target = select_afl_mode(harness_bin)
     afl = shutil.which("afl-fuzz")
+    extra = []
+    if mode == "dumb":
+        extra.append("-n")
+    elif mode == "qemu":
+        extra.append("-Q")
     cmd = [
-        afl or "afl-fuzz", "-n", "-i", str(in_dir), "-o", str(out_dir),
-        "-V", str(args.afl_seconds), "--", *target,
+        afl or "afl-fuzz", *extra, "-i", str(in_dir), "-o", str(out_dir),
+        "-t", "1000", "-V", str(args.afl_seconds), "--", *target, "@@",
     ]
+    print(f"[*] AFL++ mode: {mode}")
     print("[*] AFL++:", " ".join(cmd))
+    if mode == "dumb":
+        print("[*] No instrumentation. Install afl++ and run scripts/build_afl_harness.sh")
     if afl is None:
-        print("[*] afl-fuzz is not on PATH. Install AFL++ and re-run --afl.")
+        print("[*] afl-fuzz is not on PATH. Run ./deploy.sh or install AFL++.")
         return
     env = os.environ.copy()
     env.setdefault("AFL_SKIP_CPUFREQ", "1")
     env.setdefault("AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES", "1")
     env.setdefault("AFL_NO_UI", "1")
-    print(f"[+] Starting {afl} for {args.afl_seconds}s")
+    env.setdefault("AFL_FAST_CAL", "1")
+    print(f"[+] Starting {afl} ({mode}) for {args.afl_seconds}s")
     subprocess.run(cmd, env=env, check=False)
 
 
