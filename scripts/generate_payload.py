@@ -87,6 +87,30 @@ def build_stack_pivot() -> bytes:
     return bytes.fromhex("4889c4" "c3")  # mov rsp, rax; ret
 
 
+def build_byovd_marker() -> bytes:
+    """Strings that match the BYOVD monitor-driver rule."""
+    return b"MZ" + b"\x00" * 16 + b"SIVX64" + b"ASTRA64" + b"ArgusMonitor"
+
+
+def build_mbr_bootkit() -> bytes:
+    """512-byte MBR-like sector with boot signature and BOOTKIT OEM."""
+    mbr = bytearray(512)
+    mbr[0:3] = b"\xeb\x3c\x90"
+    mbr[3:11] = b"BOOTKIT "
+    mbr[510:512] = b"\x55\xaa"
+    return bytes(mbr)
+
+
+def build_hypervisor_marker() -> bytes:
+    """VMRUN / VMXON / VMMCALL markers for the hypervisor rule."""
+    return b"VMRUN\x00VMXON\x00" + bytes.fromhex("0f01d9")
+
+
+def build_measured_boot() -> bytes:
+    """TCG event-log style strings for the measured-boot rule."""
+    return b"TCG EVENT LOG\x00EV_EFI_BOOT_SERVICES_APPLICATION"
+
+
 BUILDERS = {
     "pxe": build_pxe_overflow,
     "logofail-bmp": build_logofail_bmp,
@@ -100,6 +124,10 @@ BUILDERS = {
     "bootloader": build_bootloader,
     "rop-stub": build_rop_stub,
     "stack-pivot": build_stack_pivot,
+    "byovd": build_byovd_marker,
+    "mbr-bootkit": build_mbr_bootkit,
+    "hypervisor": build_hypervisor_marker,
+    "measured-boot": build_measured_boot,
 }
 
 

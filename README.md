@@ -208,6 +208,11 @@ python3 scripts/uefi_key_tool.py --var PK --placeholder -o ./pk_material.bin
 
 **You already know the vulnerability class** (LogoFAIL, FIT, PXE, …)
 ```bash
+python3 scripts/generate_payload.py --cve byovd -o byovd.bin
+python3 scripts/generate_payload.py --cve mbr-bootkit -o mbr.bin
+python3 scripts/generate_payload.py --cve hypervisor -o hv.bin
+python3 scripts/generate_payload.py --cve measured-boot -o tpm.bin
+python3 scripts/rule_scanner.py --rules rules/ --list-rules
 python3 scripts/generate_payload.py --cve logofail-bmp -o logo.bin
 python3 scripts/generate_exploit.py logo.bin --type logofail -o ./lab
 ./scripts/prepare_qemu_repro.sh -a x86_64 -o ./qemu router.bin ./lab/logofail.bmp
@@ -684,6 +689,8 @@ Matches a binary against FwHunt-style YAML rules (LogoFAIL, PKfail, custom patte
 | `input` (positional) | Binary to scan | Whole file is searched |
 | `--rules PATH` | Rule file or directory | Directory is scanned recursively for `*.yml` |
 | `--quiet` | Suppress the summary line | Only matching lines are printed |
+| `--json` | Emit matches as JSON | One JSON list on stdout |
+| `--list-rules` | List loaded rule names and exit | Input file not required |
 
 **Examples**
 
@@ -716,7 +723,7 @@ python3 scripts/rule_scanner.py --rules rules/ samples/good_ovmf_like.bin
 
 Creates a CVE-class or lab-class `payload.bin`. Only use it when you already know the class.
 
-Classes: `pxe`, `logofail-bmp`, `logofail-png`, `fit`, `elf`, `siglist`, `smm`, `option-rom`, `pkfail`, `bootloader`, `rop-stub`, `stack-pivot`.
+Classes: `pxe`, `logofail-bmp`, `logofail-png`, `fit`, `elf`, `siglist`, `smm`, `option-rom`, `pkfail`, `bootloader`, `rop-stub`, `stack-pivot`, `byovd`, `mbr-bootkit`, `hypervisor`, `measured-boot`.
 
 
 Creates a CVE-tailored payload.bin for lab use.
@@ -745,6 +752,8 @@ python3 scripts/generate_payload.py --cve logofail-bmp -o ./logo.bin
 ### generate_exploit.py
 
 Turns an existing payload into a delivery helper. The payload file is required. `--module` and `--arch` are only used with `--type rop`.
+
+Types: `pxe`, `logofail`, `fit`, `smm`, `dxe`, `bootloader`, `rop`, `byovd`, `bootkit`, `hypervisor`, `measured`, `generic`. The last four stage the payload plus a short class note for the matching rule.
 
 
 

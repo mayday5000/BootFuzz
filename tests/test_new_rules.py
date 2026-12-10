@@ -34,3 +34,19 @@ def test_real_siv_driver_hits_byovd():
     for rule in load_rules(RULES):
         hits.extend(match_rule(data, rule))
     assert any("BYOVD" in h.upper() for h in hits)
+
+
+def test_generate_payload_new_classes():
+    import subprocess, sys, tempfile
+    from pathlib import Path
+    scripts = Path(__file__).resolve().parents[1] / "scripts"
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        for cls in ("byovd", "mbr-bootkit", "hypervisor", "measured-boot"):
+            out = td / f"{cls}.bin"
+            r = subprocess.run(
+                [sys.executable, str(scripts / "generate_payload.py"), "--cve", cls, "-o", str(out)],
+                capture_output=True, text=True,
+            )
+            assert r.returncode == 0, r.stderr
+            assert out.is_file() and out.stat().st_size > 0

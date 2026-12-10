@@ -99,15 +99,25 @@ Output:
   Exit code 0 if any match, 1 if none (useful for CI).
 """
     )
-    parser.add_argument("input", type=Path, help="Binary to scan")
+    parser.add_argument("input", nargs="?", type=Path, help="Binary to scan (optional with --list-rules)")
     parser.add_argument("--rules", type=Path, required=True, help="YAML rule file or directory of rules")
     parser.add_argument("--quiet", action="store_true", help="Only print matches, no summary")
+    parser.add_argument("--json", action="store_true", help="Emit matches as a JSON list")
+    parser.add_argument("--list-rules", action="store_true", help="List loaded rule names and exit")
     return parser
 
 
 def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
+    if args.list_rules:
+        rules = load_rules(args.rules)
+        for rule in rules:
+            name = rule.get("meta", {}).get("name", "unknown")
+            print(name)
+        return
+    if args.input is None:
+        parser.error("input is required unless --list-rules is set")
 
     if not args.input.is_file():
         parser.error(f"input not found: {args.input}")
