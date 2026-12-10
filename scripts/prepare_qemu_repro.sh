@@ -17,6 +17,10 @@ Options:
   -p, --port PORT      GDB stub TCP port (default: 1234)
   -m, --memory SIZE    Guest RAM (default: 512M)
   -a, --arch ARCH      Target architecture (default: x86_64)
+  -f, --format FMT     Disk format for the payload volume: fatdir | raw | qcow2
+                       (default: fatdir = QEMU virtual FAT of the lab directory)
+                       raw/qcow2 use images from samples/qemu_disks/
+  --monitor-port PORT  QEMU monitor TCP port for dump-guest-memory (default: 4444)
                        x86_64, aarch64, arm, riscv64, riscv32,
                        mips, mipsel, mips64, mips64el, ppc, ppc64, sparc
                        aarch64: virt (ARM64 virtualization research)
@@ -45,6 +49,8 @@ OUTPUT="./qemu_repro"
 GDB_PORT=1234
 MEMORY="512M"
 ARCH="x86_64"
+FORMAT="fatdir"
+MONITOR_PORT=4444
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -52,6 +58,8 @@ while [[ $# -gt 0 ]]; do
         -p|--port)   GDB_PORT="$2"; shift 2 ;;
         -m|--memory) MEMORY="$2"; shift 2 ;;
         -a|--arch)   ARCH="$2"; shift 2 ;;
+        -f|--format) FORMAT="$2"; shift 2 ;;
+        --monitor-port) MONITOR_PORT="$2"; shift 2 ;;
         -h|--help)   usage; exit 0 ;;
         --)          shift; break ;;
         -*)          echo "Unknown option: $1" >&2; usage; exit 1 ;;
@@ -172,7 +180,7 @@ esac
 # Optional post-run note (user can also trigger dump from the monitor)
 echo "[*] Session ended. Log: \$LOGFILE"
 echo "[*] To force a memory dump from another terminal:"
-echo "    echo 'dump-guest-memory \$DUMPFILE' | nc 127.0.0.1 4444"
+echo "    echo 'dump-guest-memory \$DUMPFILE' | nc 127.0.0.1 $MONITOR_PORT"
 EOF
 
 chmod +x "$OUTPUT/run_qemu.sh"

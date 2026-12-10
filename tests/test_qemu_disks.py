@@ -20,12 +20,18 @@ SCRIPTS = ROOT / "scripts"
 GEN = SCRIPTS / "generate_qemu_disks.sh"
 CHECK = SCRIPTS / "check_qemu_disks.sh"
 
-EXPECTED = [
+EXPECTED_RAW = [
     "fat_payload_x64.img",
     "fat_payload_aarch64.img",
     "fat_payload_riscv64.img",
     "ovmf_vars_x64.fd",
 ]
+EXPECTED_QCOW2 = [
+    "fat_payload_x64.qcow2",
+    "fat_payload_aarch64.qcow2",
+    "fat_payload_riscv64.qcow2",
+]
+EXPECTED = EXPECTED_RAW + EXPECTED_QCOW2
 
 
 @pytest.fixture
@@ -104,3 +110,24 @@ def test_check_noop_when_present(isolated_tree):
     assert r.returncode == 0
     # file still present and not required to change
     assert marker.is_file()
+
+
+def test_help_flags():
+    for script in ("generate_qemu_disks.sh", "check_qemu_disks.sh"):
+        r = subprocess.run(["bash", str(SCRIPTS / script), "-h"], capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+        assert "format" in r.stdout.lower()
+
+
+def test_generate_qcow2_only(isolated_tree):
+    td, samples = isolated_tree
+    r = subprocess.run(
+        ["bash", str(td / "scripts" / "generate_qemu_disks.sh"), "-f", "qcow2"],
+        cwd=td, capture_output=True, text=True, timeout=60,
+    )
+    assert r.returncode == 0, r.stderr
+    for name in EXPECTED_QCOW2:
+        path = samples / name
+        assert path.is_file(), f"missing {name}"
+        # qcow2 magic
+        assert path.read_bytes()[:4] == b"QFI\xfb"

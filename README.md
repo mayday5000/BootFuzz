@@ -79,7 +79,7 @@ The script is idempotent. It installs `build-essential`, Python 3, and the Capst
 .\deploy.ps1
 ```
 
-Requires Python 3 already present. Capstone is installed via `pip` if absent.
+Requires Python 3 already present. Capstone is installed via `pip` if absent. QEMU and ROP tools are not installed by this script — install QEMU separately on Windows.
 
 ### macOS
 
@@ -574,13 +574,24 @@ python3 scripts/assemble_payload.py --arch riscv64 -i stub.s -o stub.bin
 
 ### check_qemu_disks.sh / generate_qemu_disks.sh
 
-`check_qemu_disks.sh` verifies ready-made images under `samples/qemu_disks/` and calls `generate_qemu_disks.sh` if any are missing.  
-`generate_qemu_disks.sh` creates 16 MiB FAT payload images (x64, aarch64, riscv64) and a 4 MiB `ovmf_vars_x64.fd` placeholder. Both are idempotent. `prepare_qemu_repro.sh` invokes the checker.
+`check_qemu_disks.sh` verifies ready-made images under `samples/qemu_disks/` and calls `generate_qemu_disks.sh` if any are missing. Both accept `-h` and `-f raw|qcow2|both` (default `both`). Idempotent.
+
+`generate_qemu_disks.sh` creates:
+- raw placeholders `fat_payload_{x64,aarch64,riscv64}.img` (OEM string only, not a full FAT filesystem)
+- qcow2 images `fat_payload_{x64,aarch64,riscv64}.qcow2` (via `qemu-img` when present)
+- `ovmf_vars_x64.fd` (4 MiB raw placeholder)
 
 ```bash
-bash scripts/check_qemu_disks.sh
-bash scripts/generate_qemu_disks.sh
+bash scripts/check_qemu_disks.sh -h
+bash scripts/generate_qemu_disks.sh -f qcow2
+bash scripts/generate_qemu_disks.sh -f both ./samples/qemu_disks
 ```
+
+`prepare_qemu_repro.sh` invokes the checker. Use `-f fatdir` (default, QEMU virtual FAT of the lab directory), `-f raw`, or `-f qcow2` to select the payload volume format. `--monitor-port` sets the TCP port for `dump-guest-memory` (default 4444).
+
+### byte_reader.py
+
+Internal bounds-checked reader used by analysis tools and tests. CLI: `python3 scripts/byte_reader.py --help`.
 
 ### analyze_crash.py
 
@@ -903,10 +914,10 @@ Each YAML rule in `rules/` matches volume GUIDs, UTF-16LE strings, or hex patter
 | `logofail_gif_parser.yml` | GIF magic | LogoFAIL GIF parser issues reported by Binarly against AMI and other IBVs. |
 | `pkfail_default_key.yml` | AMI / Platform Key strings | PKfail (Binarly). Devices shipped with test Platform Keys marked “DO NOT TRUST”; private keys later appeared in public leaks. |
 | `default_secure_boot_key.yml` | PK / KEK / Test Key strings | Same class as PKfail; also covers leftover debug or test KEK entries. |
-| `fit_image_parser.yml` | FDT magic and FIT-related strings | CVE-2026-33243 (U-Boot / Barebox FIT verification bypass via unsigned `hashed-nodes`). |
+| `fit_image_parser.yml` | FDT magic and FIT-related strings | Synthetic lab stand-in CVE-2026-33243 (FIT hashed-nodes pattern; not an assigned CVE). |
 | `smm_callout_heuristic.yml` | SMM / SMRAM / Communicate strings and a known volume GUID | Classic SMM callout issues (Binarly BRLY-2021-011 / CVE-2021-33627 and similar). Combined DXE/SMM drivers that call back into DXE from SMM. |
 | `dxe_protocol_misuse.yml` | LocateProtocol / HandleProtocol strings and an HII protocol GUID | DXE protocol misuse patterns seen in several Binarly advisories (for example BRLY-2022-001). |
-| `option_rom_overflow.yml` | Option ROM signature (55 AA) and PXE strings | Legacy option-ROM and PXE option buffer handling issues, including the long-standing EDK II PXE ICMP overflow class (CVE-2026-97631). |
+| `option_rom_overflow.yml` | Option ROM signature (55 AA) and PXE strings | Legacy option-ROM and PXE option buffer handling issues, including a PXE ICMP overflow pattern (synthetic lab stand-in CVE-2026-97631; not an assigned CVE). |
 | `signature_list_truncated.yml` | Truncated EFI_SIGNATURE_LIST markers | Malformed signature list parsing (related to Secure Boot variable handling). |
 
 Run the scanner against any binary:
