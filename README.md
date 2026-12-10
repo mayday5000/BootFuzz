@@ -193,6 +193,7 @@ If a rule hits, jump to step 4 with a matching payload. Otherwise continue.
 ```bash
 python3 scripts/simple_fuzzer.py router.bin -n 200 -o ./mutants
 python3 scripts/simple_fuzzer.py router.bin --afl --afl-seconds 60
+python3 scripts/simple_fuzzer.py router.bin --afl --afl-mode qemu --afl-seconds 60
 ```
 
 **3. Analyze a crash or interesting offset**
@@ -778,9 +779,9 @@ python3 scripts/analyze_crash.py samples/cve-2026-33243-fit-bypass.bin --offset 
 
 | Mode | Flag | When |
 |------|------|------|
-| Instrumented | none | `scripts/afl_fv_harness` built with `afl-clang-fast`. Edge coverage of the FV/FFS walk. Best. |
-| QEMU | `-Q` | `afl-qemu-trace` is installed. Instruments a binary without rebuilding it. |
-| Dumb | `-n` | Neither of the above. Crash-only, no coverage. |
+| Instrumented | default (`--afl`) | `scripts/afl_fv_harness` built with `afl-clang-fast`. Edge coverage of the FV/FFS walk. Best. |
+| QEMU | `--afl-mode qemu` | `afl-qemu-trace` instruments any binary. No rebuild. |
+| Dumb | `--afl-mode dumb` | Crash-only, no coverage. Last resort. |
 
 Dumb mode means AFL++ only notices crashes. It does not know which inputs reached new code, so it cannot steer mutations. Compiler instrumentation inserts coverage probes at build time. QEMU mode does the same to an existing binary.
 
@@ -795,7 +796,8 @@ Creates mutated copies of a seed binary for testing parsers.
 | `-o` / `--output DIR` | Destination directory | Created if missing |
 | `--intensity F` | Fraction of bytes to flip | 0.0–1.0, default 0.05 |
 | `--seed-rng N` | Reproducible random sequence | Same seed + same intensity always yields the same mutants |
-| `--afl` | Launch AFL++ against the FV harness | Instrumented, else QEMU (`-Q`), else dumb. Prints the command if AFL++ is missing |
+| `--afl` | Launch AFL++ | Default mode is compiler instrumentation |
+| `--afl-mode MODE` | `instrumented` (default), `qemu`, or `dumb` | `qemu` passes `-Q`. Falls back if the toolchain is missing |
 | `--afl-seconds N` | How long to run `afl-fuzz` | Default 30 |
 | `--afl-target CMD` | Override the harness | Default is the FV/FFS walker |
 | `--libafl` | Launch `libafl-fuzz` if it is on PATH | libAFL itself is a library, not a CLI |

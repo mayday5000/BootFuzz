@@ -2,9 +2,10 @@
 """
 Simple mutational fuzzer for BootFuzz.
 
-Generates mutated copies of a seed file. With --afl it launches AFL++
-against the FV harness, preferring compiler instrumentation, then QEMU
-mode, then dumb mode. If afl-fuzz is not installed it prints the command.
+Generates mutated copies of a seed file. With --afl it launches AFL++.
+Default mode is compiler instrumentation (afl-clang-fast). Pass
+--afl-mode qemu for QEMU-mode instrumentation, or dumb for crash-only.
+If afl-fuzz is not installed it prints the command.
 """
 
 import argparse
@@ -52,7 +53,9 @@ Output:
     parser.add_argument("-n", "--count", type=int, default=10, metavar="N", help="Number of mutants to generate (default: 10)")
     parser.add_argument("-o", "--output", type=Path, default=Path("mutants"), help="Output directory (default: mutants)")
     parser.add_argument("--intensity", type=float, default=0.05, metavar="F", help="Fraction of bytes to flip (default: 0.05)")
-    parser.add_argument("--afl", action="store_true", help="Launch afl-fuzz (instrumented, else QEMU, else dumb)")
+    parser.add_argument("--afl", action="store_true", help="Launch afl-fuzz (default: compiler instrumentation)")
+    parser.add_argument("--afl-mode", choices=["instrumented", "qemu", "dumb"], default="instrumented",
+                        help="AFL++ mode. instrumented is the default and the best. qemu instruments any binary. dumb is crash-only.")
     parser.add_argument("--afl-seconds", type=int, default=30, help="How long to run afl-fuzz (default 30)")
     parser.add_argument("--afl-target", default=None, help="Harness command; default is scripts/afl_harness.py")
     parser.add_argument("--libafl", action="store_true", help="Launch a libAFL binary if one is on PATH")
@@ -88,20 +91,27 @@ def main() -> None:
 
 
 
-def select_afl_mode(harness_bin: Path) -> tuple[str, list[str]]:
-    """Pick the strongest available AFL++ mode.
+def select_afl_mode(harness_bin: Path, preferred: str = "instrumented") -> tuple[str, list[str]]:
+    """Resolve the requested AFL++ mode, falling back when the toolchain is missing.
 
-    instrumented: harness built with afl-clang-fast (edge coverage).
-    qemu:         afl-qemu-trace instruments any binary, no rebuild.
+    instrumented: harness built with afl-clang-fast (edge coverage). Best.
+    qemu:         afl-qemu-trace instruments any binary. No rebuild.
     dumb:         crash-only, no coverage. Last resort.
     """
-    if harness_bin.is_file() and shutil.which("afl-clang-fast"):
-        return "instrumented", [str(harness_bin)]
-    if harness_bin.is_file() and shutil.which("afl-qemu-trace"):
-        return "qemu", [str(harness_bin)]
-    if shutil.which("afl-qemu-trace"):
-        return "qemu", [sys.executable, str(Path(__file__).with_name("afl_harness.py"))]
-    return "dumb", [sys.executable, str(Path(__file__).with_name("afl_harness.py"))]
+    py_harness = str(Path(__file__).with_name("afl_harness.py"))
+    if preferred == "instrumented":
+        if harness_bin.is_file() and shutil.which("afl-clang-fast"):
+            return "instrumented", [str(harness_bin)]
+        if shutil.which("afl-qemu-trace"):
+            target = [str(harness_bin)] if harness_bin.is_file() else [sys.executable, py_harness]
+            return "qemu", target
+        return "dumb", [sys.executable, py_harness]
+    if preferred == "qemu":
+        if not shutil.which("afl-qemu-trace"):
+            return "dumb", [sys.executable, py_harness]
+        target = [str(harness_bin)] if harness_bin.is_file() else [sys.executable, py_harness]
+        return "qemu", target
+    return "dumb", [sys.executable, py_harness]
 
 
 def _run_afl(args, seed: bytes) -> None:
@@ -114,7 +124,9 @@ def _run_afl(args, seed: bytes) -> None:
     if args.afl_target:
         mode, target = "custom", [args.afl_target]
     else:
-        mode, target = select_afl_mode(harness_bin)
+        mode, target = select_afl_mode(harness_bin, args.afl_mode)
+        if mode != args.afl_mode:
+            print(f"[*] Requested {args.afl_mode}, using {mode} (toolchain missing)")
     afl = shutil.which("afl-fuzz")
     extra = []
     if mode == "dumb":

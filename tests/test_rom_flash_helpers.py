@@ -457,9 +457,14 @@ def test_afl_harness_and_fallback():
 def test_afl_mode_selection():
     sys.path.insert(0, str(SCRIPTS))
     import simple_fuzzer
-    mode, target = simple_fuzzer.select_afl_mode(Path("/no/such/harness"))
+    mode, target = simple_fuzzer.select_afl_mode(Path("/no/such/harness"), "instrumented")
     assert mode in ("dumb", "qemu", "instrumented")
     assert target
+    # Explicit qemu request without afl-qemu-trace falls back to dumb.
+    mode_q, _ = simple_fuzzer.select_afl_mode(Path("/no/such/harness"), "qemu")
+    assert mode_q in ("qemu", "dumb")
+    mode_d, _ = simple_fuzzer.select_afl_mode(Path("/no/such/harness"), "dumb")
+    assert mode_d == "dumb"
 
 
 def test_c_harness_runs():
