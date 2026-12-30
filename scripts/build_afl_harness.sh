@@ -26,7 +26,7 @@ OUT="$ROOT/scripts/afl_fv_harness"
 CFLAGS=(-std=c11 -O2 -Wall -Wextra -Werror -Wpedantic -Wconversion)
 
 if [[ "$SANITIZERS" -eq 1 ]]; then
-    CFLAGS+=(-fsanitize=address,undefined -fno-omit-frame-pointer -g)
+    CFLAGS+=("-fsanitize=address,undefined" -fno-omit-frame-pointer -g)
 fi
 
 if command -v afl-clang-fast >/dev/null 2>&1; then

@@ -119,3 +119,6 @@ if ($dirRc -eq 0) {
     throw "Expected non-zero exit code when passing a directory to afl_fv_harness.exe"
 }
 Write-Host "[+] Directory rejection check passed (exit $dirRc)"
+
+# GitHub Actions propagates the last native exit code from the expected rejection test.
+exit 0
