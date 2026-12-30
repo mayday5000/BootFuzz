@@ -1,5 +1,12 @@
-
 __pycache__/
 *.pyc
+*.pyo
 .pytest_cache/
+.ruff_cache/
+*.egg-info/
+build/
+dist/
 scripts/afl_fv_harness
+samples/qemu_disks/*.img
+samples/qemu_disks/*.qcow2
+samples/qemu_disks/*.fd

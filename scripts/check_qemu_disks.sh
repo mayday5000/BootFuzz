@@ -26,12 +26,19 @@ DISKS_DIR=""
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        -f|--format) FORMAT="$2"; shift 2 ;;
+        -f|--format)
+            [[ $# -ge 2 ]] || { echo "error: $1 requires an argument" >&2; exit 1; }
+            FORMAT="$2"; shift 2 ;;
         -h|--help)   usage; exit 0 ;;
         -*)          echo "Unknown option: $1" >&2; usage; exit 1 ;;
         *)           DISKS_DIR="$1"; shift ;;
     esac
 done
+
+if [[ "$FORMAT" != "raw" && "$FORMAT" != "qcow2" && "$FORMAT" != "both" ]]; then
+    echo "error: --format must be raw, qcow2, or both" >&2
+    exit 1
+fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DISKS_DIR="${DISKS_DIR:-${SCRIPT_DIR}/../samples/qemu_disks}"

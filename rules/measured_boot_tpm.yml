@@ -8,5 +8,5 @@ BRLY-MEASURED-BOOT-TPM:
     - utf16le: TCG
     - utf16le: EV_EFI
   hex_strings:
-    - 545347204556454E54    # "TCG EVENT" style
-    - 45565F4546495F         # "EV_EFI_"
+    - "544347204556454E54"   # "TCG EVENT" (fixed typo from 545347 "TSG")
+    - "45565F4546495F"       # "EV_EFI_"

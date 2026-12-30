@@ -1,0 +1,54 @@
+name: BootFuzz CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  c-harness-and-asm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build & lint tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq gcc clang binutils shellcheck
+      - name: Build C harness with strict warnings + ASan/UBSan
+        run: |
+          bash scripts/build_afl_harness.sh --sanitizers
+          ./scripts/afl_fv_harness samples/good_ovmf_like.bin
+          ./scripts/afl_fv_harness samples/lenovo_ideapad_slim3_15iah8_ltcn25ww_vulnerable.fd
+      - name: Verify Assembly sources under payloads/asm/
+        run: make asm
+      - name: Verify release SHA256SUMS manifest
+        run: (cd release && sha256sum -c SHA256SUMS.txt)
+      - name: ShellCheck scripts
+        run: shellcheck -x deploy.sh scripts/*.sh
+
+  windows-harness:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and smoke-test Windows MSVC x86-64 harness
+        shell: pwsh
+        run: ./scripts/build_windows_harness.ps1 -Output $env:RUNNER_TEMP\afl_fv_harness.exe
+
+  python-tests:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.8", "3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-dev.txt
+      - name: Build C harness
+        run: bash scripts/build_afl_harness.sh
+      - name: Run pytest suite
+        run: python -m pytest tests/ -v
+      - name: Lint with ruff
+        if: matrix.python-version == '3.12'
+        run: ruff check bootfuzz/ scripts/ tests/

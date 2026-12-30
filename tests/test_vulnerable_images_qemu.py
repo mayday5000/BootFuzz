@@ -15,6 +15,8 @@ modules to run (not stock OVMF). These tests establish the delivery and
 detection preconditions and document the expected serial markers.
 """
 
+from __future__ import annotations
+
 import shutil
 import subprocess
 import sys
@@ -165,3 +167,37 @@ def test_verify_pkfail_on_staged_keys():
         out = result.stdout + result.stderr
         assert "DO NOT TRUST" in out or "AMI Test PK" in out
         assert result.returncode != 0  # warning status when indicators are found
+
+
+def test_padded_lenovo_is_valid_pflash_size():
+    """The pre-padded Lenovo image is a multiple of 0x1000 and can be used as pflash."""
+    padded = SAMPLES / "lenovo_ideapad_slim3_15iah8_ltcn25ww_vulnerable_padded.fd"
+    if not padded.is_file():
+        pytest.skip("padded Lenovo image missing")
+    assert padded.stat().st_size % 0x1000 == 0
+
+
+def test_prepare_pads_misaligned_firmware(qemu_available):
+    """prepare_qemu_repro.sh must pad a non-aligned firmware so the lab firmware.fd is valid pflash."""
+    if not LENOVO_FD.is_file():
+        pytest.skip("Lenovo image missing")
+    with tempfile.TemporaryDirectory() as td:
+        out = Path(td) / "lab"
+        result = subprocess.run(
+            ["bash", str(SCRIPTS / "prepare_qemu_repro.sh"),
+             "-o", str(out), str(LENOVO_FD), str(CRAFTED_BMP)],
+            capture_output=True, text=True, timeout=60,
+        )
+        assert result.returncode == 0, result.stderr
+        fw = out / "firmware.fd"
+        assert fw.is_file()
+        assert fw.stat().st_size % 0x1000 == 0
+        assert fw.stat().st_size > LENOVO_FD.stat().st_size
+
+
+def test_misaligned_pflash_sample_rejected():
+    """The tiny synthetic misaligned sample is not a multiple of 0x1000."""
+    sample = SAMPLES / "misaligned_pflash.bin"
+    if not sample.is_file():
+        pytest.skip("misaligned sample missing")
+    assert sample.stat().st_size % 0x1000 != 0

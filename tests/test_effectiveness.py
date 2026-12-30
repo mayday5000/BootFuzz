@@ -66,7 +66,8 @@ def test_clean_sample_has_fewer_hits_than_crafted():
     crafted = (SAMPLES / "logofail_bmp_crafted.bin").read_bytes()
     clean_hits = sum(len(match_rule(clean, r)) for r in rules)
     crafted_hits = sum(len(match_rule(crafted, r)) for r in rules)
-    assert crafted_hits >= clean_hits
+    assert clean_hits == 0, f"clean sample triggered false positives: {clean_hits}"
+    assert crafted_hits > clean_hits
 
 
 # ---------------------------------------------------------------------------

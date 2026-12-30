@@ -335,18 +335,10 @@ def test_ifd_and_nvram_and_pe():
     from uefi_image import inspect_executable, parse_ifd, parse_nvram, ui_name
 
     # IFD at 0x10
-    rom = bytearray(0x2000)
-    rom[0x10:0x14] = b"\x5A\xA5\xF0\x0F"
-    # FLMAP0: FRBA = 1 (-> 0x10), NR = 1
-    rom[0x14:0x18] = (1 << 16 | 1 << 24).to_bytes(4, "little")
-    # region 1 at FRBA 0x10: base 0, limit 0
-    rom[0x14:0x18] = (0x10 << 16).to_bytes(4, "little")
-    # put a region entry at frba=0x10 — conflict with sig. Use base 0.
-    # Rebuild cleanly.
     rom = bytearray(0x3000)
     rom[0x10:0x14] = b"\x5A\xA5\xF0\x0F"
     rom[0x14:0x18] = (2 << 16).to_bytes(4, "little")  # FRBA = 2 -> 0x20
-    rom[0x20:0x24] = (0).to_bytes(4, "little")  # region 0 unused-ish
+    rom[0x20:0x24] = (0).to_bytes(4, "little")
     rom[0x24:0x28] = (0x0000 | (0x0001 << 16)).to_bytes(4, "little")  # base 0 limit 1
     regs = parse_ifd(bytes(rom))
     assert regs, regs
@@ -354,26 +346,37 @@ def test_ifd_and_nvram_and_pe():
     # UI name
     assert ui_name("Hi\x00".encode("utf-16le")) == "Hi"
 
-    # PE32 minimal
-    pe = bytearray(0x80)
+    # PE32 minimal (with valid SizeOfOptionalHeader)
+    pe = bytearray(0xC0)
     pe[0:2] = b"MZ"
     pe[0x3C:0x40] = (0x40).to_bytes(4, "little")
     pe[0x40:0x44] = b"PE\x00\x00"
     pe[0x44:0x46] = (0x8664).to_bytes(2, "little")
-    pe[0x58:0x5A] = (0x10B).to_bytes(2, "little")
+    pe[0x54:0x56] = (0x60).to_bytes(2, "little")  # SizeOfOptionalHeader
+    pe[0x58:0x5A] = (0x20B).to_bytes(2, "little")  # PE32+
     info = inspect_executable(0x10, bytes(pe))
-    assert info and info["arch"] == "x64"
+    assert info and info["arch"] == "x64" and info["format"] == "PE32+"
 
-    # VSS store with one PK variable
+    # Real EDK2 standard VARIABLE_STORE_HEADER (28B) + VARIABLE_HEADER (32B) with PK
+    import uuid
+    var_store_guid = uuid.UUID("ddcf3616-3275-4164-98b6-fe85707ffe7d").bytes_le
     name = "PK".encode("utf-16le") + b"\x00\x00"
-    rec = bytearray(36 + len(name))
-    rec[0:2] = (0x55AA).to_bytes(2, "little")
-    rec[12:16] = len(name).to_bytes(4, "little")
-    rec[20:36] = b"\x11" * 16
-    rec[36:] = name
+    var_data = b"\x30\x82\x00\x04"
+    rec = bytearray(32 + len(name) + len(var_data))
+    rec[0:2] = (0x55AA).to_bytes(2, "little")       # StartId
+    rec[2] = 0x3F                                    # VAR_ADDED
+    rec[4:8] = (0x07).to_bytes(4, "little")          # Attributes
+    rec[8:12] = len(name).to_bytes(4, "little")      # NameSize
+    rec[12:16] = len(var_data).to_bytes(4, "little") # DataSize
+    rec[16:32] = uuid.UUID("8be4df61-93ca-11d2-aa0d-00e098032b8c").bytes_le
+    rec[32 : 32 + len(name)] = name
+    rec[32 + len(name) :] = var_data
+
     store = bytearray(28 + len(rec))
-    store[0:4] = b"VSS2"
-    store[4:8] = len(store).to_bytes(4, "little")
+    store[0:16] = var_store_guid
+    store[16:20] = len(store).to_bytes(4, "little")
+    store[20] = 0x5A  # FORMATTED
+    store[21] = 0xFE  # HEALTHY
     store[28:] = rec
     recs = parse_nvram(bytes(store))
     assert any(r.get("name") == "PK" and r.get("secure_boot") for r in recs)
@@ -392,13 +395,20 @@ def test_fv_header_checksum():
 def test_ffs_checksum_fixed():
     sys.path.insert(0, str(SCRIPTS))
     from ffs_fv_scanner import ffs_checksums
-    # Header checksum ignores bytes 16, 17, 23. File checksum byte is 0xAA
-    # when the checksum attribute is clear and polarity is 1.
+    # PI Spec: header checksum includes byte 16 and excludes bytes 17 and 23.
     blob = bytearray(32)
-    blob[17] = 0xAA
+    blob[0] = 0x12
+    blob[18] = 0x07  # DRIVER
+    blob[20] = 32
+    s = sum(blob[i] for i in range(24) if i not in (16, 17, 23)) & 0xFF
+    blob[16] = (-s) & 0xFF
+    blob[17] = 0xAA  # FFS_FIXED_CHECKSUM for polarity 1
     hdr_ok, data_ok = ffs_checksums(bytes(blob), 24, 0, True)
-    assert data_ok
-    assert hdr_ok  # all other header bytes are 0
+    assert hdr_ok and data_ok
+    # Flipping byte 16 must fail header checksum verification!
+    blob[16] ^= 0x01
+    hdr_ok2, _ = ffs_checksums(bytes(blob), 24, 0, True)
+    assert not hdr_ok2
 
 
 def test_nested_lzma_walk():
@@ -468,8 +478,9 @@ def test_afl_mode_selection():
 
 
 def test_c_harness_runs():
+    import os
     binary = SCRIPTS / "afl_fv_harness"
-    if not binary.is_file():
+    if not binary.is_file() or os.name == "nt":
         return
     sample = ROOT / "samples" / "good_ovmf_like.bin"
     with tempfile.TemporaryDirectory() as td:

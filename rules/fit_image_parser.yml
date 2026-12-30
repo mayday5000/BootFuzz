@@ -8,4 +8,4 @@ BRLY-FIT-IMAGE-PARSER:
     - utf16le: FIT
     - utf16le: configurations
   hex_strings:
-    - D00DFEED   # FDT magic
+    - "D00DFEED"  # Flattened Device Tree (FDT) magic

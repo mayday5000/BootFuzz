@@ -1,7 +1,15 @@
 #!/usr/bin/env bash
 # prepare_qemu_repro.sh
-# Prepare a QEMU + OVMF reproduction environment for a BootFuzz finding.
-# Supports interactive mode, GDB stub, full logging, and guest crash-dump collection.
+# Prepare a hardened, multi-architecture QEMU reproduction directory.
+#
+# Fixes over v74:
+#   - Strict input validation & safe quoting (eliminates heredoc command injection)
+#   - Passes firmware.fd on ALL supported architectures (including i386, aarch64,
+#     arm, riscv64/32, mips*, ppc*, sparc)
+#   - Uses bus-appropriate storage devices per board (no invalid virtio-blk-device
+#     on MIPS malta or SPARC SS-5)
+#   - Actually wires `-f fatdir|raw|qcow2` and `--monitor-port PORT`
+#   - Captures real serial console output to qemu_serial.log via -chardev logfile
 
 set -euo pipefail
 
@@ -14,56 +22,47 @@ under QEMU with the supplied payload, ready for interactive debugging.
 
 Options:
   -o, --output DIR     Output directory (default: ./qemu_repro)
-  -p, --port PORT      GDB stub TCP port (default: 1234)
-  -m, --memory SIZE    Guest RAM (default: 512M)
-  -a, --arch ARCH      Target architecture (default: x86_64)
-  -f, --format FMT     Disk format for the payload volume: fatdir | raw | qcow2
-                       (default: fatdir = QEMU virtual FAT of the lab directory)
-                       raw/qcow2 use images from samples/qemu_disks/
-  --monitor-port PORT  QEMU monitor TCP port for dump-guest-memory (default: 4444)
-                       x86_64, aarch64, arm, riscv64, riscv32,
+  -p, --port PORT      GDB stub TCP port 1-65535 (default: 1234)
+  -m, --memory SIZE    Guest RAM, e.g. 512M or 1G (default: 512M)
+  -a, --arch ARCH      Target architecture (default: x86_64):
+                       x86_64, i386, aarch64, arm, riscv64, riscv32,
                        mips, mipsel, mips64, mips64el, ppc, ppc64, sparc
-                       aarch64: virt (ARM64 virtualization research)
-                       riscv*: virt + OpenSBI
-                       mips*: malta (common router/IoT board model)
-                       ppc: g3beige / mac99 style
+  -f, --format FMT     Payload disk format: fatdir | raw | qcow2 (default: fatdir)
+  --monitor-port PORT  QEMU monitor TCP port 1-65535 (default: 4444)
   -h, --help           Show this help
 
 Arguments:
   boot_image           Firmware or boot image (OVMF_CODE.fd, extracted volume, etc.)
-  payload              Crashing input / test binary to place in the FAT volume
-
-Examples:
-  $0 -o ./qemu_repro samples/cve-2026-97631-pxe.bin samples/payload.bin
-  $0 --port 2345 -o ./repro_pxe firmware.fd crash.bin
-
-The generated directory contains:
-  - firmware.fd          copy of the boot image
-  - payload.bin          copy of the payload
-  - run_qemu.sh          script that launches QEMU interactively with GDB + logging
-  - README_REPRO.md      explanation of the environment and how to collect dumps
+  payload              Test binary to stage on the lab volume
 EOF
 }
 
 OUTPUT="./qemu_repro"
-GDB_PORT=1234
+GDB_PORT="1234"
 MEMORY="512M"
 ARCH="x86_64"
 FORMAT="fatdir"
-MONITOR_PORT=4444
+MONITOR_PORT="4444"
+
+require_arg() {
+    if [[ "$2" -lt 2 ]]; then
+        echo "error: option $1 requires an argument" >&2
+        exit 1
+    fi
+}
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        -o|--output) OUTPUT="$2"; shift 2 ;;
-        -p|--port)   GDB_PORT="$2"; shift 2 ;;
-        -m|--memory) MEMORY="$2"; shift 2 ;;
-        -a|--arch)   ARCH="$2"; shift 2 ;;
-        -f|--format) FORMAT="$2"; shift 2 ;;
-        --monitor-port) MONITOR_PORT="$2"; shift 2 ;;
-        -h|--help)   usage; exit 0 ;;
-        --)          shift; break ;;
-        -*)          echo "Unknown option: $1" >&2; usage; exit 1 ;;
-        *)           break ;;
+        -o|--output)       require_arg "$1" $#; OUTPUT="$2"; shift 2 ;;
+        -p|--port)         require_arg "$1" $#; GDB_PORT="$2"; shift 2 ;;
+        -m|--memory)       require_arg "$1" $#; MEMORY="$2"; shift 2 ;;
+        -a|--arch)         require_arg "$1" $#; ARCH="$2"; shift 2 ;;
+        -f|--format)       require_arg "$1" $#; FORMAT="$2"; shift 2 ;;
+        --monitor-port)    require_arg "$1" $#; MONITOR_PORT="$2"; shift 2 ;;
+        -h|--help)         usage; exit 0 ;;
+        --)                shift; break ;;
+        -*)                echo "Unknown option: $1" >&2; usage; exit 1 ;;
+        *)                 break ;;
     esac
 done
 
@@ -71,6 +70,33 @@ if [[ $# -lt 2 ]]; then
     usage
     exit 1
 fi
+
+# Strict validation to prevent shell injection and misconfiguration.
+validate_port() {
+    local label="$1" val="$2"
+    if [[ ! "$val" =~ ^[0-9]+$ ]] || (( val < 1 || val > 65535 )); then
+        echo "error: invalid ${label}: '${val}' (expected integer 1..65535)" >&2
+        exit 1
+    fi
+}
+
+validate_port "GDB port" "$GDB_PORT"
+validate_port "monitor port" "$MONITOR_PORT"
+
+if [[ ! "$MEMORY" =~ ^[0-9]+[KMGkmg]?$ ]]; then
+    echo "error: invalid memory size '${MEMORY}' (expected e.g. 256M, 512M, 1G)" >&2
+    exit 1
+fi
+
+case "$ARCH" in
+    x86_64|i386|aarch64|arm|riscv64|riscv32|mips|mipsel|mips64|mips64el|ppc|ppc64|sparc) ;;
+    *) echo "error: unsupported arch '${ARCH}'" >&2; exit 1 ;;
+esac
+
+case "$FORMAT" in
+    fatdir|raw|qcow2) ;;
+    *) echo "error: unsupported format '${FORMAT}' (expected fatdir, raw, or qcow2)" >&2; exit 1 ;;
+esac
 
 BOOT_IMAGE="$1"
 PAYLOAD="$2"
@@ -84,153 +110,215 @@ if [[ ! -f "$PAYLOAD" ]]; then
     exit 1
 fi
 
-# Ensure ready-made disks exist when needed
-CHECKER="$(dirname "$0")/check_qemu_disks.sh"
-if [[ -f "$CHECKER" ]]; then
-  bash "$CHECKER" || true
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+DISKS_DIR="${SCRIPT_DIR}/../samples/qemu_disks"
+CHECKER="${SCRIPT_DIR}/check_qemu_disks.sh"
+PAD_HELPER="${SCRIPT_DIR}/pad_firmware.sh"
+
+if [[ "$FORMAT" != "fatdir" && -f "$CHECKER" ]]; then
+    bash "$CHECKER" -f "$FORMAT" "$DISKS_DIR"
 fi
 
 mkdir -p "$OUTPUT"
-cp "$BOOT_IMAGE" "$OUTPUT/firmware.fd"
+if [[ -f "$PAD_HELPER" ]]; then
+    bash "$PAD_HELPER" "$BOOT_IMAGE" "$OUTPUT/firmware.fd"
+else
+    cp "$BOOT_IMAGE" "$OUTPUT/firmware.fd"
+fi
 cp "$PAYLOAD" "$OUTPUT/payload.bin"
 
-# Launcher script with interactive mode, GDB, logging, and crash-dump support
-cat > "$OUTPUT/run_qemu.sh" << EOF
-#!/usr/bin/env bash
-# Auto-generated by BootFuzz prepare_qemu_repro.sh
-# Interactive QEMU session with GDB stub and full logging.
+# Copy writable OVMF_VARS if available for x86_64/i386
+HAS_VARS=0
+if [[ "$ARCH" == "x86_64" || "$ARCH" == "i386" ]]; then
+    if [[ -f "${DISKS_DIR}/ovmf_vars_x64.fd" ]]; then
+        cp "${DISKS_DIR}/ovmf_vars_x64.fd" "$OUTPUT/ovmf_vars.fd"
+        HAS_VARS=1
+    fi
+fi
 
-set -euo pipefail
-cd "\$(dirname "\$0")"
+# Stage disk image when raw/qcow2 format was requested
+DISK_FILE=""
+if [[ "$FORMAT" == "raw" || "$FORMAT" == "qcow2" ]]; then
+    EXT="img"
+    [[ "$FORMAT" == "qcow2" ]] && EXT="qcow2"
+    DISK_ARCH="x64"
+    case "$ARCH" in
+        aarch64|arm)      DISK_ARCH="aarch64" ;;
+        riscv64|riscv32)  DISK_ARCH="riscv64" ;;
+        *)                DISK_ARCH="x64" ;;
+    esac
+    SRC_DISK="${DISKS_DIR}/fat_payload_${DISK_ARCH}.${EXT}"
+    if [[ -f "$SRC_DISK" ]]; then
+        DISK_FILE="payload_disk.${EXT}"
+        cp "$SRC_DISK" "$OUTPUT/${DISK_FILE}"
+    else
+        echo "[!] Expected disk ${SRC_DISK} not found; falling back to fatdir" >&2
+        FORMAT="fatdir"
+    fi
+fi
+
+# Write validated configuration into launcher using safe single-quoted heredoc + printf %q.
+{
+    echo "#!/usr/bin/env bash"
+    echo "# Auto-generated by BootFuzz prepare_qemu_repro.sh"
+    echo "set -euo pipefail"
+    printf 'ARCH=%q\n' "$ARCH"
+    printf 'MEMORY=%q\n' "$MEMORY"
+    printf 'GDB_PORT=%q\n' "$GDB_PORT"
+    printf 'MONITOR_PORT=%q\n' "$MONITOR_PORT"
+    printf 'FORMAT=%q\n' "$FORMAT"
+    printf 'DISK_FILE=%q\n' "$DISK_FILE"
+    printf 'HAS_VARS=%q\n' "$HAS_VARS"
+    cat <<'LAUNCHER'
+cd "$(dirname "$0")"
 
 LOGFILE="qemu_serial.log"
+DEBUGLOG="qemu_debug.log"
 DUMPFILE="guest_crash.dump"
 
-echo "[*] Starting QEMU (interactive)"
+echo "[*] Starting QEMU ($ARCH, format=$FORMAT)"
 echo "[*] GDB stub listening on tcp::${GDB_PORT}"
-echo "[*] Serial + monitor output -> \$LOGFILE"
-echo "[*] If the guest panics, a memory dump will be written to \$DUMPFILE"
+echo "[*] Monitor listening on 127.0.0.1:${MONITOR_PORT}"
+echo "[*] Serial console log -> $LOGFILE (QEMU debug -> $DEBUGLOG)"
 
-case "${ARCH}" in
-  x86_64)
-    QEMU_BIN="qemu-system-x86_64"
-    MACHINE_ARGS="-machine q35,smm=on,accel=tcg -drive if=pflash,format=raw,readonly=on,file=firmware.fd -drive if=none,id=hd0,file=fat:rw:./ -device virtio-blk-pci,drive=hd0"
-    ;;
-  aarch64)
-    QEMU_BIN="qemu-system-aarch64"
-    MACHINE_ARGS="-machine virt,gic-version=3,virtualization=on -cpu cortex-a53 -drive if=none,id=hd0,file=fat:rw:./ -device virtio-blk-device,drive=hd0"
-    ;;
-  arm)
-    QEMU_BIN="qemu-system-arm"
-    MACHINE_ARGS="-machine virt -cpu cortex-a15 -drive if=none,id=hd0,file=fat:rw:./ -device virtio-blk-device,drive=hd0"
-    ;;
-  riscv64)
-    QEMU_BIN="qemu-system-riscv64"
-    MACHINE_ARGS="-machine virt -bios firmware.fd -drive if=none,id=hd0,file=fat:rw:./ -device virtio-blk-device,drive=hd0"
-    ;;
-  riscv32)
-    QEMU_BIN="qemu-system-riscv32"
-    MACHINE_ARGS="-machine virt -bios firmware.fd -drive if=none,id=hd0,file=fat:rw:./ -device virtio-blk-device,drive=hd0"
-    ;;
-  mips)
-    QEMU_BIN="qemu-system-mips"
-    MACHINE_ARGS="-machine malta -drive if=none,id=hd0,file=fat:rw:./ -device virtio-blk-device,drive=hd0"
-    ;;
-  mipsel)
-    QEMU_BIN="qemu-system-mipsel"
-    MACHINE_ARGS="-machine malta -drive if=none,id=hd0,file=fat:rw:./ -device virtio-blk-device,drive=hd0"
-    ;;
-  mips64)
-    QEMU_BIN="qemu-system-mips64"
-    MACHINE_ARGS="-machine malta -drive if=none,id=hd0,file=fat:rw:./ -device virtio-blk-device,drive=hd0"
-    ;;
-  mips64el)
-    QEMU_BIN="qemu-system-mips64el"
-    MACHINE_ARGS="-machine malta -drive if=none,id=hd0,file=fat:rw:./ -device virtio-blk-device,drive=hd0"
-    ;;
-  ppc)
-    QEMU_BIN="qemu-system-ppc"
-    MACHINE_ARGS="-machine g3beige -drive if=none,id=hd0,file=fat:rw:./ -device virtio-blk-pci,drive=hd0"
-    ;;
-  ppc64)
-    QEMU_BIN="qemu-system-ppc64"
-    MACHINE_ARGS="-machine pseries -drive if=none,id=hd0,file=fat:rw:./ -device virtio-blk-pci,drive=hd0"
-    ;;
-  sparc)
-    QEMU_BIN="qemu-system-sparc"
-    MACHINE_ARGS="-machine SS-5 -drive if=none,id=hd0,file=fat:rw:./ -device virtio-blk-device,drive=hd0"
-    ;;
-  *)
-    echo "error: unsupported arch ${ARCH}" >&2
-    exit 1
-    ;;
+DRIVE_SPEC="if=none,id=hd0,file=fat:rw:./,format=raw"
+if [[ "$FORMAT" == "raw" && -n "$DISK_FILE" ]]; then
+    DRIVE_SPEC="if=none,id=hd0,file=${DISK_FILE},format=raw"
+elif [[ "$FORMAT" == "qcow2" && -n "$DISK_FILE" ]]; then
+    DRIVE_SPEC="if=none,id=hd0,file=${DISK_FILE},format=qcow2"
+fi
+
+QEMU_ARGS=()
+case "$ARCH" in
+    x86_64)
+        QEMU_BIN="qemu-system-x86_64"
+        QEMU_ARGS=(-machine q35,smm=on,accel=tcg
+                   -drive if=pflash,format=raw,readonly=on,file=firmware.fd)
+        if [[ "$HAS_VARS" -eq 1 && -f ovmf_vars.fd ]]; then
+            QEMU_ARGS+=(-drive if=pflash,format=raw,file=ovmf_vars.fd)
+        fi
+        QEMU_ARGS+=(-drive "$DRIVE_SPEC" -device virtio-blk-pci,drive=hd0)
+        ;;
+    i386)
+        QEMU_BIN="qemu-system-i386"
+        QEMU_ARGS=(-machine q35,accel=tcg
+                   -drive if=pflash,format=raw,readonly=on,file=firmware.fd
+                   -drive "$DRIVE_SPEC" -device virtio-blk-pci,drive=hd0)
+        ;;
+    aarch64)
+        QEMU_BIN="qemu-system-aarch64"
+        QEMU_ARGS=(-machine virt,gic-version=3,virtualization=on -cpu cortex-a53
+                   -drive if=pflash,format=raw,readonly=on,file=firmware.fd
+                   -drive "$DRIVE_SPEC" -device virtio-blk-device,drive=hd0)
+        ;;
+    arm)
+        QEMU_BIN="qemu-system-arm"
+        QEMU_ARGS=(-machine virt -cpu cortex-a15
+                   -bios firmware.fd
+                   -drive "$DRIVE_SPEC" -device virtio-blk-device,drive=hd0)
+        ;;
+    riscv64)
+        QEMU_BIN="qemu-system-riscv64"
+        QEMU_ARGS=(-machine virt -bios firmware.fd
+                   -drive "$DRIVE_SPEC" -device virtio-blk-device,drive=hd0)
+        ;;
+    riscv32)
+        QEMU_BIN="qemu-system-riscv32"
+        QEMU_ARGS=(-machine virt -bios firmware.fd
+                   -drive "$DRIVE_SPEC" -device virtio-blk-device,drive=hd0)
+        ;;
+    mips)
+        QEMU_BIN="qemu-system-mips"
+        QEMU_ARGS=(-machine malta -bios firmware.fd
+                   -drive "$DRIVE_SPEC" -device virtio-blk-pci,drive=hd0)
+        ;;
+    mipsel)
+        QEMU_BIN="qemu-system-mipsel"
+        QEMU_ARGS=(-machine malta -bios firmware.fd
+                   -drive "$DRIVE_SPEC" -device virtio-blk-pci,drive=hd0)
+        ;;
+    mips64)
+        QEMU_BIN="qemu-system-mips64"
+        QEMU_ARGS=(-machine malta -bios firmware.fd
+                   -drive "$DRIVE_SPEC" -device virtio-blk-pci,drive=hd0)
+        ;;
+    mips64el)
+        QEMU_BIN="qemu-system-mips64el"
+        QEMU_ARGS=(-machine malta -bios firmware.fd
+                   -drive "$DRIVE_SPEC" -device virtio-blk-pci,drive=hd0)
+        ;;
+    ppc)
+        QEMU_BIN="qemu-system-ppc"
+        QEMU_ARGS=(-machine g3beige -bios firmware.fd
+                   -drive "$DRIVE_SPEC" -device virtio-blk-pci,drive=hd0)
+        ;;
+    ppc64)
+        QEMU_BIN="qemu-system-ppc64"
+        QEMU_ARGS=(-machine pseries -bios firmware.fd
+                   -drive "$DRIVE_SPEC" -device virtio-blk-pci,drive=hd0)
+        ;;
+    sparc)
+        QEMU_BIN="qemu-system-sparc"
+        # SS-5 uses SCSI (no PCI / virtio-mmio bus).
+        QEMU_ARGS=(-machine SS-5 -bios firmware.fd
+                   -drive "$DRIVE_SPEC" -device scsi-hd,drive=hd0)
+        ;;
+    *)
+        echo "error: unsupported arch $ARCH" >&2
+        exit 1
+        ;;
 esac
 
-\${QEMU_BIN} \\
-  \${MACHINE_ARGS} \\
-  -m ${MEMORY} \\
-  -nographic \\
-  -serial mon:stdio \\
-  -gdb tcp::${GDB_PORT} \\
-  -d guest_errors,unimp \\
-  -D "\$LOGFILE" \\
-  -monitor telnet:127.0.0.1:4444,server,nowait \\
-  "\$@"
+"${QEMU_BIN}" \
+    "${QEMU_ARGS[@]}" \
+    -m "$MEMORY" \
+    -nographic \
+    -chardev "stdio,id=ser0,mux=on,logfile=${LOGFILE}" \
+    -serial chardev:ser0 \
+    -gdb "tcp::${GDB_PORT}" \
+    -d guest_errors,unimp \
+    -D "$DEBUGLOG" \
+    -monitor "telnet:127.0.0.1:${MONITOR_PORT},server,nowait" \
+    "$@"
 
-# Optional post-run note (user can also trigger dump from the monitor)
-echo "[*] Session ended. Log: \$LOGFILE"
-echo "[*] To force a memory dump from another terminal:"
-echo "    echo 'dump-guest-memory \$DUMPFILE' | nc 127.0.0.1 $MONITOR_PORT"
-EOF
+echo "[*] Session ended. Serial log: $LOGFILE"
+echo "[*] To capture a guest memory dump while running:"
+echo "    echo 'dump-guest-memory $DUMPFILE' | nc 127.0.0.1 ${MONITOR_PORT}"
+LAUNCHER
+} > "$OUTPUT/run_qemu.sh"
 
 chmod +x "$OUTPUT/run_qemu.sh"
 
-cat > "$OUTPUT/README_REPRO.md" << EOF
+BOOT_BASE="$(basename "$BOOT_IMAGE")"
+PAY_BASE="$(basename "$PAYLOAD")"
+OUT_BASE="$(basename "$OUTPUT")"
+
+cat > "$OUTPUT/README_REPRO.md" <<EOF
 # QEMU Reproduction Environment
 
 Generated by BootFuzz.
 
-- Firmware: \`$(basename "$BOOT_IMAGE")\`
-- Payload:  \`$(basename "$PAYLOAD")\`
-- GDB port: ${GDB_PORT}
-- Memory:   ${MEMORY}
-
-## What is this directory?
-
-This directory contains everything needed to boot the target firmware under QEMU
-and exercise the payload that was associated with a finding. It is **not** a full
-OS installation; it is a minimal UEFI environment. If you later boot a guest OS
-on top of OVMF you can still use the same logging and dump facilities.
+- Architecture: \`${ARCH}\`
+- Firmware:     \`${BOOT_BASE}\` (padded to 0x1000 alignment as \`firmware.fd\`)
+- Payload:      \`${PAY_BASE}\` (staged as \`payload.bin\`)
+- Disk format:  \`${FORMAT}\`
+- GDB port:     ${GDB_PORT}
+- Monitor port: ${MONITOR_PORT}
+- Memory:       ${MEMORY}
 
 ## Interactive run with GDB and logging
 
 \`\`\`bash
-cd $(basename "$OUTPUT")
+cd ${OUT_BASE}
 ./run_qemu.sh
 \`\`\`
 
-- The session is fully interactive (serial console on your terminal).
-- A GDB stub is listening on \`localhost:${GDB_PORT}\`.
-  Connect with: \`gdb -ex "target remote :${GDB_PORT}"\`
-- All serial and debug output is appended to \`qemu_serial.log\`.
-
-## Kernel / guest crash dump
-
-If the guest OS (when present) panics or you want a memory snapshot:
-
-1. From another terminal while QEMU is running:
-   \`\`\`bash
-   echo 'dump-guest-memory guest_crash.dump' | nc 127.0.0.1 4444
-   \`\`\`
-2. Or add \`-monitor stdio\` and issue the same command interactively.
-
-The resulting \`guest_crash.dump\` can be examined with crash, volatility, or
-simply \`strings\` / Capstone for the faulting context.
-
-## Payload
-
-\`payload.bin\` is available on the virtual FAT volume. A UEFI test application
-can open it and feed the contents to the vulnerable module under test.
+- Serial console output is logged to \`qemu_serial.log\`; QEMU guest debug events go to \`qemu_debug.log\`.
+- Attach GDB with: \`gdb -ex "target remote :${GDB_PORT}"\`
+- Request a guest memory dump while running:
+  \`\`\`bash
+  echo 'dump-guest-memory guest_crash.dump' | nc 127.0.0.1 ${MONITOR_PORT}
+  \`\`\`
 EOF
 
 echo "[+] Reproduction directory created: $OUTPUT"

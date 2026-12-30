@@ -5,13 +5,8 @@ binwalk_handoff.py
 Optional first pass for mixed or unknown blobs (router dumps, SPI images
 that are not a clean UEFI volume).
 
-Runs binwalk when it is on PATH and prints the signature hits. With
---extract it also asks binwalk to carve (-e). BootFuzz does not ship
-binwalk and does not reimplement its signature database.
-
-Usage:
-  python3 scripts/binwalk_handoff.py router.bin
-  python3 scripts/binwalk_handoff.py --extract router.bin -o ./router_carved
+Resolves input and output paths to absolute paths before launching binwalk so
+relative inputs never break under `cwd`.
 """
 
 from __future__ import annotations
@@ -42,16 +37,19 @@ def main() -> None:
         print("[!] Install binwalk and retry, or use ffs_fv_scanner.py if the image is UEFI.")
         sys.exit(2)
 
-    out = args.output or args.input.with_name(args.input.stem + "_binwalk")
-    out.mkdir(parents=True, exist_ok=True)
-    cmd = [tool, str(args.input)]
+    input_abs = args.input.resolve()
+    out_abs = (args.output or args.input.with_name(args.input.stem + "_binwalk")).resolve()
+    out_abs.mkdir(parents=True, exist_ok=True)
+
+    cmd = [tool, str(input_abs)]
     if args.extract:
-        cmd[1:1] = ["-e", "-C", str(out)]
+        cmd[1:1] = ["-e", "-C", str(out_abs)]
+
     print("[+] " + " ".join(cmd))
-    r = subprocess.run(cmd, cwd=str(out))
+    r = subprocess.run(cmd, cwd=str(out_abs))
     if r.returncode != 0:
         sys.exit(r.returncode)
-    print(f"[+] Results under {out}")
+    print(f"[+] Results under {out_abs}")
     print("[+] If a hit looks like UEFI, pass that piece to ffs_fv_scanner.py")
 
 

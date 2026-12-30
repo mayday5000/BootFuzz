@@ -1,20 +1,35 @@
 #!/usr/bin/env python3
 """
-CVE-tailored payload generator for BootFuzz.
+CVE-class lab payload generator for BootFuzz.
 
-Produces a payload.bin that can be fed to generate_exploit.py or used as a
-seed for the mutational fuzzer. Use this when you do not yet have a crashing
-mutant from simple_fuzzer.py and want a lab-ready input that matches a known
-vulnerability class (including lab helpers rop-stub and stack-pivot).
-
-The fuzzer (scripts/simple_fuzzer.py) is the normal source of payload.bin:
-it emits mutant_NNNN.bin files; you select the one that crashed the target
-and pass it to generate_exploit.py. This generator fills the gap for
-reproducible CVE-class inputs before a real crash is found.
+Upgrades over v74:
+  - Assembles machine-code fixtures (`rop-stub`, `stack-pivot`, `hypervisor`,
+    `mbr-bootkit`, `option-rom`) from structured, commented Assembly sources
+    under `payloads/asm/` rather than embedding raw hex byte arrays in Python.
+  - Builds structurally valid BMP headers via shared `bootfuzz.asm_loader.build_bmp`.
+  - Uses named constants from `bootfuzz.constants`.
 """
 
+from __future__ import annotations
+
 import argparse
+import sys
 from pathlib import Path
+
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from bootfuzz.asm_loader import build_bmp, load_asm_stub  # noqa: E402
+from bootfuzz.constants import (  # noqa: E402
+    DEFAULT_SMM_COMM_BUFFER_SIZE,
+    EFI_CERT_X509_GUID_BYTES,
+    ELF_MAGIC,
+    FDT_MAGIC,
+    MBR_BOOT_SIGNATURE,
+    MBR_SECTOR_BYTES,
+    MZ_MAGIC,
+)
 
 
 def build_pxe_overflow() -> bytes:
@@ -23,47 +38,47 @@ def build_pxe_overflow() -> bytes:
 
 
 def build_logofail_bmp() -> bytes:
-    """Minimal BMP with a marker that image parsers may process during DXE."""
-    header = bytes.fromhex(
-        "424D36000000000000003600000028000000100000001000000001001800"
-        "0000000000000000000000000000000000000000"
-    )
-    return header + b"BRLY" * 32
+    """Structurally valid BMP with a lab marker for DXE image-parser testing."""
+    return build_bmp(b"BRLY" * 32)
 
 
 def build_logofail_png() -> bytes:
-    """PNG header with an oversized IHDR width (integer-overflow style marker)."""
-    return (
-        bytes.fromhex("89504E470D0A1A0A0000000D49484452")
-        + (0x80000040).to_bytes(4, "big")
-        + (0x100).to_bytes(4, "big")
-        + bytes.fromhex("0802000000")
-    )
+    """PNG header with an oversized IHDR width (integer-overflow class marker)."""
+    png_sig = b"\x89PNG\r\n\x1a\n"
+    ihdr_len_and_tag = (13).to_bytes(4, "big") + b"IHDR"
+    width = (0x80000040).to_bytes(4, "big")
+    height = (0x100).to_bytes(4, "big")
+    ihdr_tail = bytes([8, 2, 0, 0, 0])  # 8-bit RGB, deflate, default filter, non-interlaced
+    return png_sig + ihdr_len_and_tag + width + height + ihdr_tail
 
 
 def build_fit_bypass() -> bytes:
-    """FIT-like blob with a hashed-nodes style marker."""
-    return bytes.fromhex("d00dfeed") + b"hashed-nodes" + b"\x00" * 16 + b"unsigned"
+    """FIT-like blob with a hashed-nodes marker."""
+    return FDT_MAGIC + b"hashed-nodes" + b"\x00" * 16 + b"unsigned"
 
 
 def build_elf_header() -> bytes:
     """Truncated ELF header marker."""
-    return bytes.fromhex("7f454c46") + b"\x00" * 20
+    return ELF_MAGIC + b"\x00" * 20
 
 
 def build_siglist_truncated() -> bytes:
-    """Short EFI_SIGNATURE_LIST-style buffer."""
-    return b"\x00" * 16 + (0x10).to_bytes(4, "little") + b"\xff" * 16
+    """Truncated EFI_SIGNATURE_LIST buffer (X.509 cert GUID + undersized ListSize)."""
+    return EFI_CERT_X509_GUID_BYTES + (0x10).to_bytes(4, "little") + b"\xff" * 16
 
 
 def build_smm_communicate() -> bytes:
     """SMM communicate-buffer style marker."""
-    return b"SMM\x00" + (0x1000).to_bytes(4, "little") + b"Communicate" + b"\x41" * 64
+    return b"SMM\x00" + (DEFAULT_SMM_COMM_BUFFER_SIZE * 16).to_bytes(4, "little") + b"Communicate" + b"\x41" * 64
 
 
 def build_option_rom() -> bytes:
-    """Option ROM signature with an oversized size field."""
-    return bytes.fromhex("55AA") + (0xFFFF).to_bytes(2, "little") + b"OPTIONROM" + b"\x90" * 32
+    """Assemble PCI Option ROM header + stub from `payloads/asm/i386/option_rom_stub.S`."""
+    try:
+        return load_asm_stub("i386/option_rom_stub.S", "i386")
+    except RuntimeError:
+        # Only used if neither GNU `as` nor Keystone is installed on host.
+        return MBR_BOOT_SIGNATURE + (0xFFFF).to_bytes(2, "little") + b"OPTIONROM" + b"\x90" * 16 + b"\xcb"
 
 
 def build_pkfail() -> bytes:
@@ -72,38 +87,43 @@ def build_pkfail() -> bytes:
 
 
 def build_bootloader() -> bytes:
-    """Short GRUB-style fragment."""
+    """Short GRUB-style configuration fragment."""
     return b"set root=(hd0,1)\nlinux /boot/vmlinuz\ninitrd /boot/initrd\nboot\n"
 
 
-
 def build_rop_stub() -> bytes:
-    """Short x86_64-style marker that ends with a ret (lab use)."""
-    return bytes.fromhex("4889e5" "5dc3")  # mov rbp, rsp; pop rbp; ret
+    """Assemble x86_64 frame-epilogue fixture from `payloads/asm/x86_64/rop_stub.S`."""
+    return load_asm_stub("x86_64/rop_stub.S", "x86_64")
 
 
 def build_stack_pivot() -> bytes:
-    """Marker suggesting a stack pivot (xchg rsp, rax style placeholder)."""
-    return bytes.fromhex("4889c4" "c3")  # mov rsp, rax; ret
+    """Assemble x86_64 `xchg rsp, rax; ret` fixture from `payloads/asm/x86_64/stack_pivot.S`."""
+    return load_asm_stub("x86_64/stack_pivot.S", "x86_64")
 
 
 def build_byovd_marker() -> bytes:
-    """Strings that match the BYOVD monitor-driver rule."""
-    return b"MZ" + b"\x00" * 16 + b"SIVX64" + b"ASTRA64" + b"ArgusMonitor"
+    """Strings matching the BYOVD monitor-driver detection rule."""
+    return MZ_MAGIC + b"\x00" * 16 + b"SIVX64" + b"ASTRA64" + b"ArgusMonitor"
 
 
 def build_mbr_bootkit() -> bytes:
-    """512-byte MBR-like sector with boot signature and BOOTKIT OEM."""
-    mbr = bytearray(512)
-    mbr[0:3] = b"\xeb\x3c\x90"
-    mbr[3:11] = b"BOOTKIT "
-    mbr[510:512] = b"\x55\xaa"
-    return bytes(mbr)
+    """Assemble 512-byte 16-bit real-mode MBR fixture from `payloads/asm/i386/mbr_sector.S`."""
+    try:
+        return load_asm_stub("i386/mbr_sector.S", "i386")
+    except RuntimeError:
+        # Host lacks both GNU `as` and Keystone; build matching 512-byte sector layout.
+        mbr = bytearray(MBR_SECTOR_BYTES)
+        mbr[0:3] = b"\xeb\x3c\x90"
+        mbr[3:11] = b"BOOTKIT "
+        mbr[0x3E:0x42] = b"\xfa\xf4\xeb\xfc"  # cli; hlt; jmp -4
+        mbr[510:512] = MBR_BOOT_SIGNATURE
+        return bytes(mbr)
 
 
 def build_hypervisor_marker() -> bytes:
-    """VMRUN / VMXON / VMMCALL markers for the hypervisor rule."""
-    return b"VMRUN\x00VMXON\x00" + bytes.fromhex("0f01d9")
+    """VMRUN / VMXON strings + assembled `vmmcall` stub from `payloads/asm/x86_64/vmmcall_probe.S`."""
+    probe = load_asm_stub("x86_64/vmmcall_probe.S", "x86_64")
+    return b"VMRUN\x00VMXON\x00" + probe
 
 
 def build_measured_boot() -> bytes:
@@ -133,38 +153,26 @@ BUILDERS = {
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Generate a CVE-tailored payload.bin for BootFuzz lab use",
+        description="Generate a CVE-class payload.bin for BootFuzz lab use",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
-  # PXE-style overflow marker
   python3 scripts/generate_payload.py --cve pxe -o ./payload.bin
-
-  # LogoFAIL BMP marker
   python3 scripts/generate_payload.py --cve logofail-bmp -o ./logo_payload.bin
-
-  # Then feed it to the exploit helper
-  python3 scripts/generate_exploit.py ./payload.bin --type pxe -o ./exploit_pxe
-
-The normal pipeline is:
-  1. simple_fuzzer.py produces mutant_NNNN.bin from a seed.
-  2. You select the mutant that crashed the target and treat it as payload.bin.
-  3. generate_exploit.py consumes that file.
-This tool is the alternative when you want a reproducible CVE-class input
-before a real crash exists.
-"""
+  python3 scripts/generate_payload.py --cve stack-pivot -o ./pivot.bin
+""",
     )
     parser.add_argument(
         "--cve",
         choices=sorted(BUILDERS.keys()),
         required=True,
-        help="Vulnerability class to synthesize"
+        help="Vulnerability or fixture class to synthesize",
     )
     parser.add_argument(
         "-o", "--output",
         type=Path,
         default=Path("payload.bin"),
-        help="Output path (default: payload.bin)"
+        help="Output path (default: payload.bin)",
     )
     args = parser.parse_args()
 

@@ -2,7 +2,7 @@ BRLY-PXE-OVERFLOW:
   meta:
     author: BootFuzz
     name: BRLY-PXE-OVERFLOW
-    description: Heuristic for PXE option-buffer overflow patterns (length field followed by 0xFF fill)
+    description: Heuristic for synthetic PXE option-buffer overflow markers used in lab samples
     namespace: vulnerabilities
   hex_strings:
-    - 01020304FFFFFFFF   # common synthetic PXE overflow marker used in samples
+    - "01020304FFFFFFFF"

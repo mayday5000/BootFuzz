@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Tests for uefi_key_tool.py"""
 
+from __future__ import annotations
+
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
-
-import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts"
@@ -31,7 +31,7 @@ def test_wrap_input_file():
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
         src = td / "cert.der"
-        src.write_bytes(b"\\x30\\x82" + b"FAKECERT" * 4)
+        src.write_bytes(b"\x30\x82" + b"FAKECERT" * 4)
         out = td / "db.bin"
         r = subprocess.run(
             [sys.executable, str(SCRIPTS / "uefi_key_tool.py"),

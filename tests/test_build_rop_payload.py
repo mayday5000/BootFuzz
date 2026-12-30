@@ -9,12 +9,12 @@ Covers:
 - presence of generated files
 """
 
+from __future__ import annotations
+
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
-
-import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts"
@@ -131,7 +131,7 @@ def test_cli_smm_goal_noninteractive():
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
         mod = td / "mod.bin"
-        mod.write_bytes(b"SmmCommunicate" + b"\\xc3" * 8)
+        mod.write_bytes(b"SmmCommunicate" + b"\xc3" * 8)
         out = td / "out"
         r = subprocess.run(
             [sys.executable, str(SCRIPTS / "build_rop_payload.py"),

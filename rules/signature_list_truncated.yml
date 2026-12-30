@@ -7,4 +7,5 @@ BRLY-SIGLIST-TRUNCATED:
   wide_strings:
     - utf16le: SignatureList
   hex_strings:
-    - "00000000"   # common size-zero or truncated list marker (lab heuristic)
+    - "A159C0A5E494A74A87B5AB155C2BF072"                  # EFI_CERT_X509_GUID (mixed-endian)
+    - "00000000000000000000000000000000..000000FFFFFFFF"  # zero-GUID + short list size + 0xFF tail

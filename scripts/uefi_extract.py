@@ -2,15 +2,8 @@
 """
 uefi_extract.py
 
-Optional hand-off to UEFIExtract (from UEFITool).
-
-UEFIExtract decompresses GUID-defined sections and writes PE32/TE modules
-to disk. This wrapper only invokes it when the binary is on PATH. BootFuzz
-does not ship UEFIExtract and does not reimplement it.
-
-Usage:
-  python3 scripts/uefi_extract.py firmware.fd
-  python3 scripts/uefi_extract.py firmware.fd -o ./firmware_uefi
+Optional hand-off to UEFIExtract (from UEFITool). Streams file copies via
+`shutil.copy2` instead of loading large firmware images into RAM.
 """
 
 from __future__ import annotations
@@ -41,13 +34,11 @@ def main() -> None:
         print("[!] Until then, use: python3 scripts/ffs_fv_scanner.py --interactive", args.input)
         sys.exit(2)
 
-    out = args.output or args.input.with_name(args.input.stem + "_uefi")
+    out = (args.output or args.input.with_name(args.input.stem + "_uefi")).resolve()
     out.mkdir(parents=True, exist_ok=True)
-    # UEFIExtract writes <input>.dump next to the input; we run it with the
-    # image copied into the output dir so the dump lands there.
     local = out / args.input.name
     if local.resolve() != args.input.resolve():
-        local.write_bytes(args.input.read_bytes())
+        shutil.copy2(args.input, local)
 
     print(f"[+] Running {tool} on {local.name}")
     r = subprocess.run([tool, str(local)], cwd=str(out))

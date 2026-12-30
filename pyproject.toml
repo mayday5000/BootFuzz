@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bootfuzz"
+version = "0.77.0"
+description = "Multi-architecture boot image analysis, fuzzing, and QEMU lab toolkit"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.8"
+dependencies = [
+    "PyYAML>=6.0",
+]
+
+[project.optional-dependencies]
+disasm = ["capstone>=4.0"]
+asm = ["keystone-engine>=0.9.2"]
+compression = ["Brotli>=1.0.9"]
+rop = ["ROPgadget>=7.0", "ropper>=1.13", "pwntools>=4.10"]
+all = [
+    "capstone>=4.0",
+    "keystone-engine>=0.9.2",
+    "Brotli>=1.0.9",
+]
+dev = [
+    "pytest>=7.0",
+    "ruff>=0.4",
+]
+
+[tool.setuptools.packages.find]
+include = ["bootfuzz*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+target-version = "py38"
+line-length = 100

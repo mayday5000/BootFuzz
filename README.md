@@ -4,79 +4,58 @@
 
 # BootFuzz
 
-Boot Image Analysis, Fuzzing, and Exploitation Lab for Offensive Security Researchers
+**Boot Image Analysis, Fuzzing, and Exploitation Lab for Offensive Security Researchers**
 
-BootFuzz is a practical toolkit for Offensive Security Researchers. It takes a UEFI Platform/Firmware image, bootloader, router firmware, or extracted module and supports volume walking, module extraction, reconnaissance, mutation, crash analysis, optional ROP-buffer construction, and QEMU lab delivery. It does not automatically find vulnerabilities or emit ready-to-run exploits.
+BootFuzz is a modular research toolkit for analyzing, fuzzing, and testing UEFI firmware images, bootloaders, router firmware, and extracted boot modules. It streamlines firmware unpacking, static pattern matching, mutation-based fuzzing, crash triage, ROP buffer staging, and QEMU lab reproduction.
 
-Technologies used:
+> **Scope Note:** BootFuzz is a research and lab automation framework. It does not automatically discover zero-day vulnerabilities or generate weaponized, turnkey exploits.
 
-- **Capstone** for multi-architecture disassembly of faulting regions
-- **Keystone** for assembling textual stubs into binary payloads
-- **Ghidra** (headless or manual) for loading boot images and modules with the correct processor config
-- **QEMU** system emulation (x86_64, AArch64, ARM, RISC-V, MIPS, PowerPC, SPARC) for interactive labs with GDB, logging, and memory dumps
-- **AFL++** — `./deploy.sh` installs AFL++ and builds `scripts/afl_fv_harness` with `afl-clang-fast` when that compiler is present. `--afl` then uses compiler instrumentation, else QEMU mode (`-Q`), else dumb mode
-- **ROP tools** — ROPgadget, ropper, pwntools, and optional exrop for gadget search and chain generation
-- **FwHunt-style YAML rules** for matching LogoFAIL, PKfail, FIT, SMM, DXE, and related patterns
-- **PI Firmware Volume / FFS walker** (`scripts/ffs_fv_scanner.py`) for listing, checksums, nested decompress, and module extraction
-- **SPI / image helpers** (`scripts/uefi_image.py`) for Intel Flash Descriptor regions, PE32/TE headers, UI names, and VSS/NVAR Secure Boot variables
-- **UEFIExtract / Binwalk hand-off** — optional external tools for decompressed PE32 extraction and mixed-blob carving
+---
 
-## Purpose
+## Core Capabilities
 
-Boot-stage code runs with high privileges and before most host defenses exist. Successful exploitation at this layer can yield persistence that survives OS reinstalls, Secure Boot bypasses, or early code execution. BootFuzz is built to help a researcher:
+Boot-stage code executes with high privileges before operating system defenses are initialized, making firmware and bootloaders high-impact targets for persistence and Secure Boot research. BootFuzz helps researchers:
 
-- Quickly inspect an unknown boot image or router firmware extracted from a device.
-- Walk Firmware Volumes, check FV/FFS checksums, decompress nested sections, and extract module bodies (including PE32/TE) into a directory for the other tools.
-- Map an Intel SPI flash descriptor and pull Secure Boot variables (`PK`, `KEK`, `db`, `dbx`) out of a VSS or NVAR store.
-- Match the image (or an extracted module directory) against known vulnerability patterns (LogoFAIL, PKfail, FIT, SMM, option ROM, signature lists).
-- Generate mutated inputs or CVE-class seeds that stress parsers.
-- Disassemble faulting regions (Capstone) or load the image in Ghidra for deeper reversing.
-- Build ROP chains and Secure Boot variable material when a control-flow hijack is available.
-- Boot the target under QEMU with an interactive console, GDB, full logging, and guest-memory dumps.
+- **Inspect & Unpack Firmware:** Map Intel SPI Flash Descriptors (IFD), walk PI Firmware Volumes (FV/FFS), verify checksums, decompress nested sections (LZMA, Tiano/EFI, Brotli), and extract PE32/TE modules.
+- **Audit Secure Boot & NVRAM:** Extract `PK`, `KEK`, `db`, and `dbx` variables from VSS/NVAR stores and check images for known default/test keys (`PKfail`).
+- **Scan for Known Vulnerability Patterns:** Match firmware images or extracted modules against FwHunt-style YAML rules covering LogoFAIL, PKfail, FIT, SMM callouts, DXE protocols, and option ROMs.
+- **Fuzz & Stress Parsers:** Generate mutated inputs or CVE-class test seeds to exercise firmware parsers using AFL++ (instrumented, QEMU, or dumb mode).
+- **Triage Crashes & Reverse Modules:** Disassemble faulting offsets across multiple architectures with Capstone or generate processor configurations for headless/GUI Ghidra analysis.
+- **Stage Payloads & Reproduce in QEMU:** Assemble custom stubs with Keystone, build starting ROP buffers when a control-flow hijack exists, and boot targets in an interactive QEMU lab with GDB, serial logging, and guest memory dumps.
 
-
-## Target Architectures
-
-BootFuzz is multi-architecture. The same analysis, assembly, fuzzing, and QEMU lab path works for:
-
-| Architecture | Typical use | QEMU machine | Notes |
-|--------------|-------------|--------------|-------|
-| `x86_64` | UEFI / OVMF, classic x86 boot images | `q35` + pflash | Default. Capstone + Keystone + Ghidra processor `x86`. |
-| `i386` | Legacy option ROMs, 32-bit bootloaders | `pc` / `q35` | 32-bit x86 mode. |
-| `aarch64` | ARM64 virtualization, guest isolation, and ARM64 UEFI | `virt` (virtualization on, cortex-a53) | Suitable for ARM64 virtualization research, guest isolation testing, and early-boot analysis on virt machines. |
-| `arm` | 32-bit ARM virt, older embedded bootloaders | `virt` (cortex-a15) | Thumb mode also selectable. |
-| `riscv64` | RISC-V virt machines with OpenSBI + U-Boot / EDK II | `virt` + OpenSBI Platform/Firmware | Keystone and Capstone both support RV64. |
-| `riscv32` | 32-bit RISC-V targets | `virt` + OpenSBI | Smaller address space. |
-| `mips` | Classic big-endian MIPS routers (OpenWrt, many consumer APs) | `malta` | Capstone + Keystone + Ghidra MIPS. |
-| `mipsel` | Little-endian MIPS (some embedded and IoT) | `malta` | Same tools, little-endian mode. |
-| `mips64` / `mips64el` | 64-bit MIPS (higher-end routers, some servers) | `malta` | 64-bit variants. |
-| `ppc` | PowerPC 32-bit (older Cisco, embedded, some network gear) | `g3beige` | Big-endian. |
-| `ppc64` | PowerPC 64-bit | `pseries` | Big-endian. |
-| `sparc` | SPARC (some embedded and older systems) | `SS-5` | Big-endian. |
-| `sh4` | SuperH (some older routers and embedded devices) | — (analysis only) | Capstone disassembly; Keystone assembly not available for SH. |
-
-Architecture is either supplied explicitly (`--arch` / `-a`) or auto-detected from ELF/PE magic and common instruction patterns. The analyzer can emit a local Ghidra processor config for the chosen architecture.
+---
 
 ## Features
 
-- **Capstone disassembly** – windowed disassembly around a fault offset for x86_64, i386, aarch64, arm, thumb, riscv64, riscv32, mips, mipsel, mips64, mips64el, ppc, ppc64, sparc, and sh4. Markdown + JSON reports.
-- **Keystone assembly** – `scripts/assemble_payload.py` turns textual assembly into a binary payload for any supported architecture. Used when you need a hand-written stub or shellcode-style input.
-- **AFL++** – `scripts/simple_fuzzer.py --afl` runs AFL++ for `--afl-seconds`. Mode order: instrumented C harness (`afl-clang-fast`), QEMU mode, dumb mode. `./deploy.sh` installs AFL++ and builds the harness. libAFL has no standard CLI.
-- **QEMU image emulation** – `scripts/prepare_qemu_repro.sh` builds an interactive lab (GDB stub, serial logging, memory dump) for the selected architecture. aarch64 virt and riscv64 virt support virtualization and early-boot analysis; mips malta and ppc cover common router and IoT boards.
-- **Ghidra target reversing / analysis** – `scripts/ghidra_loader.py` is aimed at boot images and extracted modules (the code that parses untrusted input). It auto-detects or accepts an architecture, writes a processor config, and can invoke Ghidra headless when `GHIDRA_HOME` is set. Payload analysis is supported but secondary.
-- **YAML rule scanner** – FwHunt-style matching for LogoFAIL, PKfail, FIT, SMM callout, DXE protocol, option ROM, and signature-list patterns.
-- **Platform Key / PKfail key management and verification** – the `keys/` directory contains the CERT/CC distributed AMI test Platform Key certificates (`AmiTestPk00.p7`–`AmiTestPk03.p7` and related content). `scripts/verify_pkfail.py` performs local string matching for the well-known “DO NOT TRUST” / “AMI Test PK” indicators inside a firmware image or extracted PK variable, and can optionally attempt a best-effort upload to Binarly’s pk.fail service (not an official client; may fail if the service changes). This supports detection and research of CVE-2024-8105 / VU#455367 style default-key issues before or during deeper analysis.
-- **UEFI key / variable material** – `scripts/uefi_key_tool.py` prepares lab blobs for PK, KEK, db, and dbx (wrap an existing cert, emit a placeholder, or copy the built-in AMI test Platform Key). Output is a minimal `EFI_SIGNATURE_LIST` or a raw copy — not a valid UEFI authenticated variable. The interactive ROP builder calls it automatically.
-- **ROP payload builder** – `scripts/build_rop_payload.py` scans the image for gadget candidates and function-name strings (`SetVariable`, `AllocatePool`, …), then emits a best-effort placeholder buffer for goals such as `setvariable`, `call`, `write_mem`, or `shellcode`. String offsets are not real function pointers.
-- **Exploit helper generator** – PXE injector plus non-PXE branches (LogoFAIL image, FIT, SMM/DXE, bootloader, generic) and ROP chain generation (`--type rop` stages a helper; `scripts/generate_rop.py` searches gadgets via Capstone and optional ROPgadget/ropper, then writes a chain stub).
-- **CVE-tailored payload generator** – reproducible lab inputs when a real fuzzer crash is not yet available.
-- **Flash / ROM splicing** – `scripts/craft_attack_flash.py` writes a payload into a template at a chosen offset.
-- **Module extraction** – `ffs_fv_scanner.py --interactive` lists FFS files by number and writes bodies into `<image>_modules`, including a recovered PE32/TE section. `uefi_extract.py` hands the image to UEFIExtract when it is installed. `binwalk_handoff.py` is the first pass for mixed blobs.
-- **Section decompression** – LZMA, EFI/Tiano, and Brotli GUID-defined sections are decoded when the codec is available.
-- **Firmware Volume walk** – `scripts/ffs_fv_scanner.py` parses PI FV headers, checks the FV and FFS checksums, walks FFS files and sections, decompresses LZMA/Tiano/EFI/Brotli, and walks the plain bytes again.
-- **SPI and NVRAM** – `--ifd` lists Intel Flash Descriptor regions. `--nvram` finds VSS/NVAR stores and flags Secure Boot variables. `--guids` adds names from a CSV.
-- **GDB symbol helper** – `scripts/gdb_load_symbol.py` prints an `add-symbol-file` line for the QEMU lab.
-- **Idempotent deploy scripts** – install multi-arch QEMU, Capstone, Keystone, and related Platform/Firmware only if missing.
+### Firmware Parsing & Static Analysis
+- **PI FV/FFS Walker (`scripts/ffs_fv_scanner.py`):** Lists volumes, validates FV/FFS checksums, decompresses nested sections, and extracts module bodies.
+- **SPI & NVRAM Helpers (`scripts/uefi_image.py`):** Parses Intel Flash Descriptor regions, PE32/TE headers, UTF-16LE UI names, and VSS/NVAR Secure Boot variables.
+- **Rule Scanner (`scripts/rule_scanner.py`):** Evaluates binaries against FwHunt-style YAML rules (`rules/`) for LogoFAIL, PKfail, FIT, SMM, and DXE patterns.
+- **External Tool Hand-offs:** Optional wrappers for `UEFIExtract` and `binwalk` to assist with complex carving and decompression.
+
+### Fuzzing, Reversing & Payload Construction
+- **AFL++ Integration:** `./deploy.sh` installs AFL++ and compiles `scripts/afl_fv_harness` with `afl-clang-fast` when available. Running `--afl` uses compiler instrumentation first, falling back to QEMU mode (`-Q`) or dumb mode.
+- **Capstone & Keystone:** Multi-architecture disassembly around fault offsets (`analyze_crash.py`) and assembly of textual stubs into raw payloads (`assemble_payload.py`).
+- **Ghidra Loader (`scripts/ghidra_loader.py`):** Auto-detects target architecture and configures headless or manual Ghidra projects for extracted DXE/PEI modules.
+- **ROP & Variable Tooling:** Integrates Capstone gadget scanning alongside `ROPgadget`, `ropper`, `pwntools`, and optional `exrop` to stage starting ROP chains (`generate_rop.py`, `build_rop_payload.py`) and lab Secure Boot variable blobs (`uefi_key_tool.py`).
+
+### Emulation & Lab Delivery
+- **QEMU System Emulation:** Automated lab setup (`scripts/prepare_qemu_repro.sh`) supporting `x86_64`, `i386`, `aarch64`, `arm`, `riscv64`, `riscv32`, `mips`/`mipsel`/`mips64`/`mips64el`, `ppc`/`ppc64`, and `sparc` with GDB stubs, serial logs, and memory dumping.
+
+---
+
+## Tooling & Script Mapping
+
+| Pipeline Stage | Core Scripts | Underlying Engines & Notes |
+|---|---|---|
+| **Unpacking & SPI** | `ffs_fv_scanner.py`, `uefi_extract.py`, `binwalk_handoff.py` | Parses IFD/NVRAM (`--ifd`, `--nvram`, `--guids`) and delegates mixed blobs to `UEFIExtract` or `binwalk` when installed. |
+| **Static & Key Checks** | `verify_pkfail.py`, `uefi_key_tool.py`, `rule_scanner.py` | Matches `DO NOT TRUST` / `AMI Test PK` indicators locally (with optional `pk.fail` lookup), runs YAML rules, and builds minimal `EFI_SIGNATURE_LIST` blobs. |
+| **Fuzzing Engine** | `simple_fuzzer.py` | Orchestrates AFL++ (`--afl`) in priority order: `afl-clang-fast` harness → QEMU mode → dumb mode. |
+| **Emulation & Debug** | `prepare_qemu_repro.sh`, `gdb_load_symbol.py` | Configures `q35` / `virt` / `malta` boards and outputs `add-symbol-file` offsets for live GDB attachment. |
+| **Disassembly & Reversing** | `analyze_crash.py`, `ghidra_loader.py` | Uses Capstone (15+ ISAs including x86, ARM/Thumb, RISC-V, MIPS, PPC, SPARC, SH4) for crash windows and `GHIDRA_HOME` for headless reversing. |
+| **Payload & Flash** | `assemble_payload.py`, `generate_rop.py`, `build_rop_payload.py`, `craft_attack_flash.py` | Uses Keystone / GNU `as` for assembly, Capstone/`ROPgadget`/`ropper` for gadget search, and offset splicing for ROM image generation. |
+
+---
 
 ## Environment & Dependency Installation
 
@@ -94,7 +73,7 @@ The script is idempotent. It installs `build-essential`, Python 3, and the Capst
 .\deploy.ps1
 ```
 
-Requires Python 3 already present. Capstone is installed via `pip` if absent. QEMU and ROP tools are not installed by this script — install QEMU separately on Windows.
+Requires Python 3.8+ already present (`py -3` or `python`). Installs Capstone, Keystone, PyYAML, Brotli, `pytest`, optional ROP helpers, and optionally QEMU via `winget` or `choco` if missing. Idempotent.
 
 ### macOS
 
@@ -102,12 +81,12 @@ Requires Python 3 already present. Capstone is installed via `pip` if absent. QE
 ./deploy.sh
 ```
 
-Requires [Homebrew](https://brew.sh). The script installs QEMU via `brew` and Capstone, Keystone, and PyYAML via `pip` if they are missing. Idempotent.
+Requires [Homebrew](https://brew.sh). Installs QEMU, `mtools`, and AFL++ via `brew`, installs Capstone, Keystone, PyYAML, Brotli, and `pytest` via `pip`, and builds `scripts/afl_fv_harness`. Idempotent.
 
 ### Manual
 
 ```bash
-python3 -m pip install --user capstone keystone-engine brotli pyyaml
+python3 -m pip install --user -r requirements-dev.txt
 ```
 
 ## Building and Running Tests
@@ -376,9 +355,9 @@ Idempotent environment bootstrap. Run once per machine.
 
 | Script | What it checks / installs if missing |
 |--------|--------------------------------------|
-| `deploy.sh` (Linux) | build-essential, Python 3, Capstone, Keystone, multi-arch QEMU, ROP tools (ROPgadget, ropper, pwntools) |
-| `deploy.ps1` (Windows) | Capstone / Keystone via pip (Python 3 must already be present) |
-| `deploy.sh` (macOS) | Homebrew `qemu`, then Capstone / Keystone / PyYAML / ROP tools via pip |
+| `deploy.sh` (Linux) | `build-essential`, Python 3, `ovmf`, `dosfstools`, `mtools`, multi-arch QEMU, Capstone, Keystone, PyYAML, Brotli, `pytest`, optional ROP/AFL++ tools, and compiles `scripts/afl_fv_harness` |
+| `deploy.ps1` (Windows) | Capstone, Keystone, PyYAML, Brotli, `pytest`, optional ROP tools, and optional QEMU via `winget`/`choco` |
+| `deploy.sh` (macOS) | Homebrew `qemu`, `mtools`, `afl++`, Python deps (`capstone`, `keystone-engine`, `pyyaml`, `brotli`, `pytest`), and builds `scripts/afl_fv_harness` |
 
 No flags. Safe to re-run.
 
@@ -417,16 +396,6 @@ Low-level gadget search. Writes `gadgets.txt` and `chain_stub.py`.
 ```bash
 python3 scripts/generate_rop.py --arch mips router.bin -o ./rop
 ```
-
-External tools that improve results (optional):
-
-- [ROPgadget](https://github.com/JonathanSalwan/ROPgadget) — multi-arch gadget search + `--ropchain`
-- [ropper](https://github.com/sashs/Ropper) — Capstone-based, supports x86/ARM/MIPS/PPC/SPARC
-- pwntools `ROP` class (x86/x64)
-- [exrop](https://github.com/d4em0n/exrop) (symbolic, x86-64)
-
-
-
 
 ### uefi_key_tool.py
 
@@ -597,20 +566,42 @@ python3 scripts/assemble_payload.py --arch riscv64 -i stub.s -o stub.bin
 
 ### check_qemu_disks.sh / generate_qemu_disks.sh
 
-`check_qemu_disks.sh` verifies ready-made images under `samples/qemu_disks/` and calls `generate_qemu_disks.sh` if any are missing. Both accept `-h` and `-f raw|qcow2|both` (default `both`). Idempotent.
+#### `check_qemu_disks.sh`
 
-`generate_qemu_disks.sh` creates:
-- raw placeholders `fat_payload_{x64,aarch64,riscv64}.img` (OEM string only, not a full FAT filesystem)
-- qcow2 images `fat_payload_{x64,aarch64,riscv64}.qcow2` (via `qemu-img` when present)
-- `ovmf_vars_x64.fd` (4 MiB raw placeholder)
+Verifies that ready-made QEMU disk images exist under `samples/qemu_disks/` and invokes `generate_qemu_disks.sh` to create any missing files.
+
+- **Idempotent:** Safe to run repeatedly; leaves valid existing images untouched.
+- **Options:** Accepts `-h` (help) and `-f <raw|qcow2|both>` to select which image formats to check (defaults to `both`).
+- **Automatic Setup:** Invoked automatically by `prepare_qemu_repro.sh` during environment initialization.
 
 ```bash
 bash scripts/check_qemu_disks.sh -h
+```
+
+#### `generate_qemu_disks.sh`
+
+Creates UEFI test disk images and NVRAM variable stores on demand under `samples/qemu_disks/` (or a custom target directory).
+
+- **Idempotent:** Only builds missing artifacts, skipping files that are already present.
+- **Options:** Accepts `-h` (help) and `-f <raw|qcow2|both>` to control output formats (defaults to `both`).
+
+**Generated Artifacts**
+
+- **Raw FAT16 Images (`fat_payload_{x64,aarch64,riscv64}.img`):** UEFI-mountable disk images built via `bootfuzz.fat_image` or `mkfs.fat`.
+- **QCOW2 Images (`fat_payload_{x64,aarch64,riscv64}.qcow2`):** QEMU copy-on-write images converted via `qemu-img` when installed.
+- **UEFI NVRAM Store (`ovmf_vars_x64.fd`):** Copied from the host's `OVMF_VARS.fd` when available, or synthesized as a minimal valid PI `_FVH` NVRAM volume.
+
+```bash
 bash scripts/generate_qemu_disks.sh -f qcow2
 bash scripts/generate_qemu_disks.sh -f both ./samples/qemu_disks
 ```
 
-`prepare_qemu_repro.sh` invokes the checker. Use `-f fatdir` (default, QEMU virtual FAT of the lab directory), `-f raw`, or `-f qcow2` to select the payload volume format. `--monitor-port` sets the TCP port for `dump-guest-memory` (default 4444).
+**Integration with `prepare_qemu_repro.sh`**
+
+`prepare_qemu_repro.sh` runs `check_qemu_disks.sh` automatically when raw/qcow2 disks are selected and provides two related flags:
+
+- `-f <fatdir|raw|qcow2>`: Selects the payload volume format (defaults to `fatdir`, QEMU's virtual FAT of the lab directory).
+- `--monitor-port <port>`: Sets the TCP port for `dump-guest-memory` (defaults to `4444`).
 
 ### byte_reader.py
 
@@ -634,7 +625,28 @@ python3 scripts/craft_attack_flash.py samples/rom_flash/rom1.bin payload.bin -o 
 
 ### ffs_fv_scanner.py
 
-Walks UEFI Firmware Volumes and the FFS files inside them. It parses the PI Firmware Volume header (`_FVH`, length, block map, optional extended header), then walks 8-byte-aligned `EFI_FFS_FILE_HEADER` / `EFI_FFS_FILE_HEADER2` entries. With `--sections` it also walks `EFI_COMMON_SECTION_HEADER` entries inside each file. GUID-defined sections are decompressed when the codec is known: LZMA (`EE4E5898-…`) via the standard library, Tiano (`A31280AD-…`) and EFI standard compression (section type 0x01, type 1) via `scripts/efi_decompress.py`, and Brotli (`3D532050-…`) when the `brotli` package is installed. The extract path writes the plain bytes when decompression succeeds. CRC32 guided sections are noted as cleartext. Truncated or corrupt entries are reported and skipped. The FV header checksum (sum of UINT16 words) and the FFS header/data checksums are reported; a failing file is marked `[BAD_CKSUM]`. After a GUID-defined or compression section is decompressed, the plain bytes are walked again for nested sections and a nested volume (shown as `nested=N`).
+Scans UEFI Firmware Volumes (FVs) and parses the Firmware File System (FFS) files stored inside them.
+
+#### Volume & File Parsing
+
+- **Firmware Volume Headers:** Validates the PI Firmware Volume header (`_FVH` signature), volume length, block map, and optional extended header.
+- **FFS Files:** Iterates through 8-byte-aligned `EFI_FFS_FILE_HEADER` and `EFI_FFS_FILE_HEADER2` entries inside each volume (skipping `SystemNvDataFvGuid` NVRAM volumes).
+- **Section Walking (`--sections`):** Parses internal `EFI_COMMON_SECTION_HEADER` entries within each FFS file when enabled.
+
+#### Decompression & Extraction
+
+When encountering compressed or GUID-defined sections, the scanner automatically decompresses supported codecs (with bounded memory limits) and writes the raw output bytes to the extract path:
+
+- **LZMA (`EE4E5898-…`) & LZMA_F86 (`D42AE6BD-…`):** Handled via the Python standard library (with x86 BCJ reverse filtering for `LZMA_F86`).
+- **Tiano (`A31280AD-…`) & EFI Standard (`0x01`, type 1):** Handled via `scripts/efi_decompress.py`.
+- **Brotli (`3D532050-…`):** Handled when the `brotli` package is installed.
+- **CRC32 Guided Sections (`FC1BCDB0-…`):** Verified via CRC32 and walked as cleartext.
+- **Recursive Scanning:** Once a compressed or GUID-defined section is unpacked, its decompressed payload is re-scanned for nested sections and nested firmware volumes (reported as `nested=N` / `nested_fvs=N`).
+
+#### Integrity & Error Handling
+
+- **Checksum Verification:** Calculates and reports the FV header checksum (16-bit word sum) alongside the FFS header and data checksums, flagging any mismatches with `[BAD_CKSUM]`.
+- **Resilient Parsing:** Reports truncated or malformed entries and skips over them without aborting the scan.
 
 | Option | Purpose |
 |--------|---------|
@@ -879,16 +891,16 @@ Scan with all rules:
 python3 scripts/rule_scanner.py --rules rules/ samples/cve-2026-97631-pxe-overflow.bin
 ```
 ```
-BRLY-LOGOFAIL-IMAGE-PARSER: hex_pattern:424d...
-[+] Scanned cve-2026-97631-pxe-overflow.bin against the loaded rule(s); 1 match(es)
+cve-2026-97631-pxe-overflow.bin: BRLY-PXE-OVERFLOW: hex_pattern:01020304FFFFFFFF
+[+] Scanned cve-2026-97631-pxe-overflow.bin against 16 rule(s); 1 match(es)
 ```
 
 Single rule, quiet mode:
 ```bash
-python3 scripts/rule_scanner.py --rules rules/logofail_image_parser.yml --quiet samples/cve-2026-97631-pxe-overflow.bin
+python3 scripts/rule_scanner.py --rules rules/logofail_image_parser.yml --quiet samples/logofail_bmp_crafted.bin
 ```
 ```
-BRLY-LOGOFAIL-IMAGE-PARSER: hex_pattern:424d...
+logofail_bmp_crafted.bin: BRLY-LOGOFAIL-IMAGE-PARSER: hex_pattern:424D........0000
 ```
 
 No matches (exit code 1):
@@ -896,21 +908,16 @@ No matches (exit code 1):
 python3 scripts/rule_scanner.py --rules rules/ samples/good_ovmf_like.bin
 ```
 ```
-[+] Scanned good_ovmf_like.bin against the loaded rule(s); 0 match(es)
+[+] Scanned good_ovmf_like.bin against 16 rule(s); 0 match(es)
 ```
 
 ### generate_payload.py
 
-Creates a CVE-class or lab-class `payload.bin`. Only use it when you already know the class.
-
-Classes: `pxe`, `logofail-bmp`, `logofail-png`, `fit`, `elf`, `siglist`, `smm`, `option-rom`, `pkfail`, `bootloader`, `rop-stub`, `stack-pivot`, `byovd`, `mbr-bootkit`, `hypervisor`, `measured-boot`.
-
-
-Creates a CVE-tailored payload.bin for lab use.
+Creates a CVE-class or structured-assembly lab `payload.bin` (assembling `.S` sources from `payloads/asm/` for `rop-stub`, `stack-pivot`, `hypervisor`, `mbr-bootkit`, and `option-rom`).
 
 | Option | Purpose | How it works |
 |--------|---------|--------------|
-| `--cve CLASS` | Vulnerability class | One of: pxe, logofail-bmp, logofail-png, fit, elf, siglist, smm, option-rom, pkfail, bootloader |
+| `--cve CLASS` | Vulnerability / fixture class | `pxe`, `logofail-bmp`, `logofail-png`, `fit`, `elf`, `siglist`, `smm`, `option-rom`, `pkfail`, `bootloader`, `rop-stub`, `stack-pivot`, `byovd`, `mbr-bootkit`, `hypervisor`, `measured-boot` |
 | `-o` / `--output FILE` | Output path | Default `payload.bin` |
 
 **Examples**
@@ -931,19 +938,15 @@ python3 scripts/generate_payload.py --cve logofail-bmp -o ./logo.bin
 
 ### generate_exploit.py
 
-Turns an existing payload into a delivery helper. The payload file is required. `--module` and `--arch` are only used with `--type rop`.
-
-Types: `pxe`, `logofail`, `fit`, `smm`, `dxe`, `bootloader`, `rop`, `byovd`, `bootkit`, `hypervisor`, `measured`, `generic`. The last four stage the payload plus a short class note for the matching rule.
-
-
-
-Generates an exploit helper from a crashing input or mutant. The `--type` argument selects the delivery branch.
+Turns an existing payload into a lab delivery helper. The payload file is required. `--module` and `--arch` are used with `--type rop`.
 
 | Option | Purpose | How it works |
 |--------|---------|--------------|
-| `payload` (positional) | Crashing input / mutant | Read once and embedded or staged |
+| `payload` (positional) | Crashing input / mutant | Read once and staged |
 | `-o` / `--output DIR` | Output directory | Created if missing; default `./exploit` |
-| `--type TYPE` | Delivery branch | `pxe`, `logofail`, `fit`, `smm`, `dxe`, `bootloader`, or `generic` |
+| `--type TYPE` | Delivery branch | `pxe`, `logofail`, `fit`, `smm`, `dxe`, `bootloader`, `rop`, `byovd`, `bootkit`, `hypervisor`, `measured`, `generic` |
+| `--module FILE` | Boot image / module | Used with `--type rop` for gadget search |
+| `--arch ARCH` | Target architecture | Used with `--type rop` (default `x86_64`) |
 
 **Examples**
 
@@ -978,30 +981,19 @@ SMM / DXE / bootloader branches follow the same pattern and write a payload bina
 
 ### prepare_qemu_repro.sh
 
-Builds an interactive QEMU lab directory.
+Builds an interactive, validated multi-architecture QEMU lab directory (`firmware.fd`, `payload.bin`, `run_qemu.sh`, `README_REPRO.md`).
 
 | Option | Purpose | Default |
 |--------|---------|---------|
-| firmware (positional) | Boot image / .fd | required |
-| payload (positional) | Payload to stage | required |
+| `boot_image` (positional) | Firmware / `.fd` (auto-padded to 0x1000) | required |
+| `payload` (positional) | Test binary staged as `payload.bin` | required |
 | `-o` / `--output DIR` | Lab directory | `./qemu_repro` |
-| `-a` / `--arch ARCH` | Guest architecture | `x86_64` |
-| `-p` / `--gdb-port N` | GDB stub port | 1234 |
-| `-m` / `--memory SIZE` | Guest RAM | 512M |
-
-Ports and the exact QEMU line are written to `run_qemu.sh` and `README_REPRO.md`.
-
-
-Builds an interactive QEMU lab directory.
-
-| Option | Purpose | How it works |
-|--------|---------|--------------|
-| `-o` / `--output DIR` | Lab directory | Default `./qemu_repro` |
-| `-p` / `--port PORT` | GDB stub TCP port | Default 1234 |
-| `-m` / `--memory SIZE` | Guest RAM | Default 512M |
+| `-a` / `--arch ARCH` | Guest architecture (`x86_64`, `i386`, `aarch64`, `arm`, `riscv64`, `riscv32`, `mips*`, `ppc*`, `sparc`) | `x86_64` |
+| `-f` / `--format FMT` | Disk volume format (`fatdir`, `raw`, `qcow2`) | `fatdir` |
+| `-p` / `--port PORT` | GDB stub TCP port (`1..65535`) | `1234` |
+| `--monitor-port PORT` | QEMU monitor TCP port (`1..65535`) | `4444` |
+| `-m` / `--memory SIZE` | Guest RAM (`256M`, `512M`, `1G`, …) | `512M` |
 | `-h` / `--help` | Usage text | — |
-| `boot_image` | Platform/Firmware / volume | Copied to `firmware.fd` |
-| `payload` | Test input | Copied to `payload.bin` |
 
 **Examples**
 
@@ -1141,7 +1133,6 @@ Synthetic binaries and one real vulnerable firmware image. Use them as fuzzer se
 | `mbr_bootkit_sector.bin` | MBR bootkit | 512-byte sector with 55 AA and BOOTKIT OEM |
 | `hypervisor_svm_vmx.bin` | Hypervisor | VMRUN / VMXON / VMMCALL markers |
 | `measured_boot_tpm.bin` | Measured boot | TCG event-log style strings |
-| `byovd/*.sys` | BYOVD drivers | Public research copies from sai2fast/Vulnerable-Monitors |
 | `rom_flash/rom1.bin` … `rom3.bin` | ROM | 1 MiB ROM images |
 | `rom_flash/bl31.bin`, `bl32.bin`, `bl33.bin` | ATF stages | ARM Trusted Firmware style stages |
 | `rom_flash/flash_header.bin` | Flash header | First 256 KiB of a flash image |
@@ -1187,17 +1178,55 @@ Installed by `deploy.sh` / `deploy.ps1` when missing (see **Environment & Depend
 `./deploy.sh` installs AFL++ when the package manager has it, and builds the instrumented harness with `scripts/build_afl_harness.sh`.
 
 
+## Target Architectures
+
+BootFuzz is multi-architecture. The same analysis, assembly, fuzzing, and QEMU lab path works for:
+
+| Architecture | Typical use | QEMU machine | Notes |
+|--------------|-------------|--------------|-------|
+| `x86_64` | UEFI / OVMF, classic x86 boot images | `q35` + pflash | Default. Capstone + Keystone + Ghidra `x86:LE:64:default`. |
+| `i386` | Legacy option ROMs, 32-bit bootloaders | `q35` + pflash | 32-bit x86 mode. |
+| `aarch64` | ARM64 virtualization, guest isolation, and ARM64 UEFI | `virt` (virtualization on, cortex-a53) | Suitable for ARM64 virtualization research, guest isolation testing, and early-boot analysis on virt machines. |
+| `arm` | 32-bit ARM virt, older embedded bootloaders | `virt` (cortex-a15) | Thumb mode also selectable. |
+| `riscv64` | RISC-V virt machines with OpenSBI + U-Boot / EDK II | `virt` + OpenSBI Platform/Firmware | Capstone + GNU `as` RV64 support. |
+| `riscv32` | 32-bit RISC-V targets | `virt` + OpenSBI | Smaller address space. |
+| `mips` | Classic big-endian MIPS routers (OpenWrt, many consumer APs) | `malta` | Capstone + Keystone + Ghidra MIPS. |
+| `mipsel` | Little-endian MIPS (some embedded and IoT) | `malta` | Same tools, little-endian mode. |
+| `mips64` / `mips64el` | 64-bit MIPS (higher-end routers, some servers) | `malta` | 64-bit variants. |
+| `ppc` | PowerPC 32-bit (older Cisco, embedded, some network gear) | `g3beige` | Big-endian. |
+| `ppc64` | PowerPC 64-bit | `pseries` | Big-endian. |
+| `sparc` | SPARC (some embedded and older systems) | `SS-5` | Big-endian (`scsi-hd`). |
+| `sh4` | SuperH (some older routers and embedded devices) | — (analysis only) | Capstone disassembly; Keystone assembly not available for SH. |
+
+Architecture is either supplied explicitly (`--arch` / `-a`) or auto-detected from ELF (LE/BE), PE/COFF `Machine`, TE headers, and common instruction patterns. The analyzer can emit a local Ghidra processor config with full Language IDs for the chosen architecture.
+
 ## Directory Layout
 
 ```
 BootFuzz/
 ├── README.md                      # This document
 ├── LICENSE                        # MIT License
-├── Makefile                       # Test runner (make test)
+├── Makefile                       # Build harness, verify asm, run tests & linters
+├── pyproject.toml                 # Python package & pytest/ruff config
+├── requirements.txt               # Runtime Python dependencies
+├── requirements-dev.txt           # Runtime + pytest/ruff dev dependencies
 ├── deploy.sh                      # Idempotent Linux and macOS environment bootstrap
 ├── deploy.ps1                     # Idempotent Windows environment bootstrap
+├── .github/workflows/ci.yml       # CI pipeline (ASan/UBSan C harness, asm, Py3.8-3.12, shellcheck)
+├── bootfuzz/                      # Shared Python core package
+│   ├── constants.py               # UEFI PI, PE/COFF, ELF, IFD, NVRAM & safety-limit constants
+│   ├── byte_reader.py             # Bounds-checked, mmap-capable ByteReader
+│   ├── arch.py                    # Centralized arch specs, ELF/PE detection, Capstone/Keystone/Ghidra
+│   ├── asm_loader.py              # Structured Assembly loader & shared BMP builder
+│   └── fat_image.py               # Pure-Python valid FAT16 & PI OVMF_VARS image generator
+├── payloads/asm/                  # Structured, commented multi-arch Assembly fixtures (.S)
+│   ├── x86_64/                    # rop_stub.S, stack_pivot.S, vmmcall_probe.S
+│   ├── i386/                      # mbr_sector.S, option_rom_stub.S
+│   ├── aarch64/                   # nop_ret_stub.S
+│   ├── riscv64/                   # nop_ret_stub.S
+│   └── mips/                      # nop_jr_ra_stub.S
 ├── assets/                        # Logo and diagrams
-│   ├── boot_fuzz_logo.jpg         # Project logo
+│   ├── boot_fuzz_logo.jpg
 │   ├── architecture.jpg
 │   └── qemu-exploit-env.jpg
 ├── docs/                          # Additional notes (notable CVEs, etc.)
@@ -1206,49 +1235,44 @@ BootFuzz/
 │   ├── AmiTestPk00.p7 … AmiTestPk03.p7
 │   ├── Ami-windowspk_content.bin
 │   ├── CERTCC_README.md
-│   └── firmware/                  # Firmware signing certs and RSA pubs
+│   └── firmware/                  # Extracted RSA public-key dumps
 ├── rules/                         # FwHunt-style YAML vulnerability rules
 ├── samples/                       # Synthetic payloads + real vulnerable firmware
 │   ├── lenovo_ideapad_slim3_15iah8_ltcn25ww_vulnerable.fd
 │   ├── logofail_*.bin / pkfail_test_key.bin / …
-│   ├── qemu_disks/                # Ready-made FAT volumes and OVMF_VARS
-│   ├── rom_flash/                 # ROM images, ATF stages, flash header
-│   └── byovd/                     # Public BYOVD hardware-monitor drivers
+│   ├── qemu_disks/                # Generated on demand via check_qemu_disks.sh
+│   └── rom_flash/                 # ROM images, ATF stages, flash header
 ├── scripts/                       # All analysis, fuzz, exploit, and lab tools
+│   ├── afl_fv_harness.c           # Hardened C11 persistent AFL++ FV/FFS/section harness
+│   ├── afl_harness.py             # Python fallback AFL++ harness
 │   ├── analyze_crash.py           # Capstone windowed disassembly
-│   ├── assemble_payload.py        # Keystone assembler
-│   ├── build_rop_payload.py       # Interactive ROP / SetVariable / call / SMM builder
-│   ├── byte_reader.py             # Bounds-checked reader used by parsers and tests
-│   ├── check_qemu_disks.sh        # Verify ready-made QEMU disks exist
-│   ├── craft_attack_flash.py      # Splice a payload into a flash template
-│   ├── efi_decompress.py          # EFI standard and Tiano decompressors
-│   ├── ffs_fv_scanner.py          # Walk FV/FFS volumes and extract modules
-│   ├── gdb_load_symbol.py         # Emit a GDB add-symbol-file command
-│   ├── generate_exploit.py        # Turn a payload into a delivery helper
-│   ├── generate_payload.py        # CVE-class seed generator
-│   ├── generate_qemu_disks.sh     # Create FAT volumes and OVMF variable store
-│   ├── generate_rop.py            # Gadget search + chain stub
-│   ├── ghidra_loader.py           # Ghidra headless / processor config
-│   ├── prepare_qemu_repro.sh      # Build interactive QEMU lab
-│   ├── rule_scanner.py            # YAML rule matcher
-│   ├── simple_fuzzer.py           # Mutants plus AFL++ (instrumented / QEMU / dumb)
-│   ├── uefi_image.py              # IFD, PE/TE, UI names, NVRAM helpers
-│   ├── uefi_extract.py            # Optional UEFIExtract hand-off
+│   ├── assemble_payload.py        # Keystone / GNU `as` assembler
 │   ├── binwalk_handoff.py         # Optional binwalk first pass
-│   ├── uefi_key_tool.py           # PK / KEK / db / dbx material builder
-│   └── verify_pkfail.py           # Local + optional online PKfail check
-└── tests/                         # Unit and effectiveness tests
-    ├── fixtures/                  # Expected serial logs and markers
-    ├── test_all.py                # Broad script/rule smoke tests
-    ├── test_build_rop_payload.py  # ROP builder unit tests
-    ├── test_byte_reader.py        # Bounds-checked reader
-    ├── test_deploy_and_rop_arch.py # macOS deploy branch + ROP arches
-    ├── test_effectiveness.py      # Rule hits and payload markers
-    ├── test_keys_and_vulns.py     # PKfail / LogoFAIL verification
-    ├── test_qemu_disks.py         # check/generate QEMU disk scripts
-    ├── test_qemu_exploit.py       # Differential QEMU serial markers
-    ├── test_uefi_key_tool.py      # PK/KEK/db material helper
-    └── test_vulnerable_images_qemu.py # LogoFAIL / PKfail lab fixtures
+│   ├── build_afl_harness.sh       # Strict-warning / ASan+UBSan harness builder
+│   ├── build_release.sh           # Reproducible release packager (`make release`)
+│   ├── build_windows_harness.ps1  # Windows x86_64 MSVC/MinGW harness builder
+│   ├── build_rop_payload.py       # Multi-arch gadget & variable material builder
+│   ├── byte_reader.py             # CLI wrapper over bootfuzz.byte_reader.ByteReader
+│   ├── check_qemu_disks.sh        # Verify/generate valid FAT16 QEMU disks on demand
+│   ├── craft_attack_flash.py      # Bounds-checked payload splicer
+│   ├── efi_decompress.py          # Bounded EFI standard and Tiano decompressors
+│   ├── ffs_fv_scanner.py          # PI FV/FFS/section/nested-FV walker & extractor
+│   ├── gdb_load_symbol.py         # Quoted GDB add-symbol-file helper (with PE .text RVA)
+│   ├── generate_exploit.py        # Lab delivery helper generator
+│   ├── generate_payload.py        # CVE-class & structured-assembly seed generator
+│   ├── generate_qemu_disks.sh     # Valid FAT16 & PI OVMF_VARS disk generator
+│   ├── generate_rop.py            # Alignment-aware multi-arch gadget discovery
+│   ├── ghidra_loader.py           # Ghidra headless / full Language ID processor config
+│   ├── pad_firmware.sh            # Portable streaming 0x1000 pflash alignment helper
+│   ├── prepare_qemu_repro.sh      # Validated multi-arch QEMU lab builder
+│   ├── rule_scanner.py            # YAML rule matcher (binary GUIDs, wildcards, --json)
+│   ├── simple_fuzzer.py           # Mutational fuzzer + AFL++ mode selector
+│   ├── uefi_extract.py            # Optional UEFIExtract hand-off
+│   ├── uefi_image.py              # IFD, PE/TE, UI names, EDK2/VSS/NVAR helpers
+│   ├── uefi_key_tool.py           # PK / KEK / db / dbx EFI_SIGNATURE_LIST helper
+│   └── verify_pkfail.py           # Raw + compressed-FV + NVRAM + key-hash PKfail check
+├── release/                       # Platform-separated binaries, assembled stubs, RELEASE_NOTES & SHA256SUMS
+└── tests/                         # Unit, regression, release, and effectiveness tests
 ```
 
 ## Sample Boot Images
@@ -1290,6 +1314,22 @@ A short catalog of boot-stage vulnerabilities suitable for lab reproduction is m
 - CVE-2026-25262 (truncated ELF header pattern)
 
 The synthetic samples exercise the analyzer against patterns associated with these classes. They are not proof of a real CVE.
+
+## Releases
+
+Prebuilt, checksum-verified binaries and assembled lab fixtures are published under [`release/`](release/) and on the [GitHub Releases](https://github.com/mayday5000/BootFuzz/releases) page:
+
+- `release/bin/linux-x86_64/` — Linux x86-64 `afl_fv_harness` binary
+- `release/bin/windows-x86_64/` — Windows x86-64 `afl_fv_harness.exe` binary
+- `release/payloads_bin/` — assembled binaries for all structured `.S` fixtures (`x86_64`, `i386`, `aarch64`, `mips`, `riscv64`)
+- `release/RELEASE_NOTES.md` & `release/SHA256SUMS.txt` — changelog and SHA-256 verification manifest
+
+Verify checksums or rebuild release artifacts from source:
+
+```bash
+(cd release && sha256sum -c SHA256SUMS.txt)
+make release
+```
 
 ## License
 

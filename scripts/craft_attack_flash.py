@@ -3,28 +3,43 @@
 craft_attack_flash.py
 
 Build a lab flash image by splicing a payload into a template at a chosen offset.
-This is an original helper inspired by the idea of "attack flash" builders used
-in boot-chain labs. It does not reproduce any third-party script.
-
-Typical use:
-  python3 scripts/craft_attack_flash.py template.bin payload.bin -o attack.bin --offset 0x1000
+Hardened with non-negative offset validation and configurable max output size.
 """
 
+from __future__ import annotations
+
 import argparse
+import sys
 from pathlib import Path
 
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
 
-def splice(template: bytes, payload: bytes, offset: int) -> bytes:
-    """Return a copy of template with payload written at offset.
+from bootfuzz.constants import DEFAULT_MAX_SPLICE_BYTES  # noqa: E402
 
-    Extends the image with zeros if the payload would run past the end.
+
+def splice(
+    template: bytes,
+    payload: bytes,
+    offset: int,
+    max_output_size: int = DEFAULT_MAX_SPLICE_BYTES,
+) -> bytes:
     """
+    Return a copy of `template` with `payload` written at `offset`.
+    Extends the image with zeros if the payload runs past the template end.
+    Raises ValueError on negative offset or sizes exceeding `max_output_size`.
+    """
+    if offset < 0:
+        raise ValueError(f"offset must be >= 0, got {offset}")
     end = offset + len(payload)
-    if end > len(template):
-        out = bytearray(end)
-        out[: len(template)] = template
-    else:
-        out = bytearray(template)
+    out_len = max(len(template), end)
+    if out_len > max_output_size:
+        raise ValueError(
+            f"resulting image size ({out_len} bytes) exceeds max_output_size ({max_output_size} bytes)"
+        )
+    out = bytearray(out_len)
+    out[: len(template)] = template
     out[offset:end] = payload
     return bytes(out)
 
@@ -36,20 +51,28 @@ def main() -> None:
     parser.add_argument("template", type=Path, help="Flash or ROM template")
     parser.add_argument("payload", type=Path, help="Bytes to splice in")
     parser.add_argument("-o", "--output", type=Path, default=Path("attack_flash.bin"))
-    parser.add_argument("--offset", type=lambda x: int(x, 0), default=0, help="Hex or decimal offset")
+    parser.add_argument("--offset", type=lambda x: int(x, 0), default=0,
+                        help="Hex or decimal offset")
+    parser.add_argument("--max-size", type=int, default=DEFAULT_MAX_SPLICE_BYTES,
+                        help="Maximum allowed output image size in bytes (default: 256 MiB)")
     args = parser.parse_args()
 
     if not args.template.is_file():
         parser.error(f"template not found: {args.template}")
     if not args.payload.is_file():
         parser.error(f"payload not found: {args.payload}")
-
-    template = args.template.read_bytes()
-    payload = args.payload.read_bytes()
     if args.offset < 0:
         parser.error("offset must be >= 0")
 
-    result = splice(template, payload, args.offset)
+    template = args.template.read_bytes()
+    payload = args.payload.read_bytes()
+
+    try:
+        result = splice(template, payload, args.offset, max_output_size=args.max_size)
+    except ValueError as exc:
+        parser.error(str(exc))
+
+    args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_bytes(result)
     print(f"[+] Wrote {len(result)}-byte image to {args.output}")
     print(f"[+] Spliced {len(payload)} bytes at offset {args.offset:#x}")

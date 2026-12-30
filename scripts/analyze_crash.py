@@ -3,99 +3,48 @@
 BootFuzz Capstone crash analyzer and report generator.
 
 Disassembles a window around a fault offset inside a UEFI boot image or
-extracted module and emits a structured Markdown + JSON report.
+extracted module and emits structured Markdown + JSON reports.
+Compatible with Python 3.8+ and Capstone 3.x / 4.x / 5.x.
 """
+
+from __future__ import annotations
 
 import argparse
 import json
 import sys
 from pathlib import Path
-from typing import Optional
+from typing import Dict, List, Optional
 
-try:
-    from capstone import (
-        Cs,
-        CS_ARCH_X86, CS_MODE_64, CS_MODE_32,
-        CS_ARCH_ARM64, CS_MODE_ARM,
-        CS_ARCH_ARM, CS_MODE_ARM, CS_MODE_THUMB,
-        CS_ARCH_RISCV, CS_MODE_RISCV64, CS_MODE_RISCV32,
-        CS_ARCH_MIPS, CS_MODE_MIPS32, CS_MODE_MIPS64, CS_MODE_BIG_ENDIAN, CS_MODE_LITTLE_ENDIAN,
-        CS_ARCH_PPC,
-        CS_ARCH_SPARC,
-        CS_ARCH_SH,
-    )
-except ImportError:
-    print("error: Capstone is required. Install with: pip install capstone", file=sys.stderr)
-    sys.exit(1)
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
 
+from bootfuzz.arch import (  # noqa: E402
+    ARCH_SPECS,
+    detect_arch,
+    get_capstone_handle,
+    ghidra_spec_dict,
+)
+from bootfuzz.byte_reader import ByteReader  # noqa: E402
 
-
-def detect_arch(data: bytes) -> str:
-    """Best-effort architecture detection from magic and common patterns."""
-    if data.startswith(b"\x7fELF") and len(data) >= 20:
-        e_machine = int.from_bytes(data[18:20], "little")
-        ei_class = data[4]
-        if e_machine == 0x3E:
-            return "x86_64"
-        if e_machine == 0x03:
-            return "i386"
-        if e_machine == 0xB7:
-            return "aarch64"
-        if e_machine == 0x28:
-            return "arm"
-        if e_machine == 0xF3:
-            return "riscv64" if ei_class == 2 else "riscv32"
-        if e_machine == 0x08:  # EM_MIPS
-            return "mips64" if ei_class == 2 else "mips"
-        if e_machine == 0x14:  # EM_PPC
-            return "ppc64" if ei_class == 2 else "ppc"
-        if e_machine == 0x02:  # EM_SPARC
-            return "sparc"
-        if e_machine == 0x2A:  # EM_SH
-            return "sh4"
-    if data.startswith(b"MZ"):
-        return "x86_64"
-    if len(data) >= 4 and data[:4] in (b"\xfd\x7b\xbf\xa9", b"\x20\x00\x80\xd2"):
-        return "aarch64"
-    return "x86_64"
-
-
-ARCH_MAP = {
-    "x86_64": (CS_ARCH_X86, CS_MODE_64, "x86_64"),
-    "i386": (CS_ARCH_X86, CS_MODE_32, "i386"),
-    "aarch64": (CS_ARCH_ARM64, CS_MODE_ARM, "aarch64"),
-    "arm": (CS_ARCH_ARM, CS_MODE_ARM, "arm"),
-    "thumb": (CS_ARCH_ARM, CS_MODE_THUMB, "thumb"),
-    "riscv64": (CS_ARCH_RISCV, CS_MODE_RISCV64, "riscv64"),
-    "riscv32": (CS_ARCH_RISCV, CS_MODE_RISCV32, "riscv32"),
-    "mips": (CS_ARCH_MIPS, CS_MODE_MIPS32 | CS_MODE_BIG_ENDIAN, "mips"),
-    "mipsel": (CS_ARCH_MIPS, CS_MODE_MIPS32 | CS_MODE_LITTLE_ENDIAN, "mipsel"),
-    "mips64": (CS_ARCH_MIPS, CS_MODE_MIPS64 | CS_MODE_BIG_ENDIAN, "mips64"),
-    "mips64el": (CS_ARCH_MIPS, CS_MODE_MIPS64 | CS_MODE_LITTLE_ENDIAN, "mips64el"),
-    "ppc": (CS_ARCH_PPC, CS_MODE_32 | CS_MODE_BIG_ENDIAN, "ppc"),
-    "ppc64": (CS_ARCH_PPC, CS_MODE_64 | CS_MODE_BIG_ENDIAN, "ppc64"),
-    "sparc": (CS_ARCH_SPARC, CS_MODE_BIG_ENDIAN, "sparc"),
-    "sh4": (CS_ARCH_SH, CS_MODE_LITTLE_ENDIAN, "sh4"),
-}
+ARCH_MAP = {name: (spec.cs_arch_attr, spec.cs_mode_attrs, name) for name, spec in ARCH_SPECS.items()}
 
 
 class CapstoneAnalyzer:
     """Thin wrapper around a Capstone disassembler handle."""
 
     def __init__(self, arch_name: str = "x86_64"):
-        if arch_name not in ARCH_MAP:
+        if arch_name not in ARCH_SPECS:
             raise ValueError(f"unsupported arch: {arch_name}")
-        arch, mode, _ = ARCH_MAP[arch_name]
         self._arch_name = arch_name
-        self._md = Cs(arch, mode)
-        self._md.detail = True
+        self._md = get_capstone_handle(arch_name, detail=True)
 
     @property
     def arch_name(self) -> str:
         return self._arch_name
 
-    def disassemble(self, code: bytes, base_addr: int = 0, count: int = 20) -> list[dict]:
-        instructions = []
+    def disassemble(self, code: bytes, base_addr: int = 0, count: int = 20) -> List[Dict]:
+        instructions: List[Dict] = []
         for insn in self._md.disasm(code, base_addr):
             instructions.append({
                 "address": insn.address,
@@ -109,18 +58,28 @@ class CapstoneAnalyzer:
         return instructions
 
 
-def analyze_buffer(data: bytes, fault_offset: Optional[int] = None, window_before: int = 16, window_after: int = 64, arch: str = "x86_64") -> dict:
+def analyze_buffer(
+    data: bytes,
+    fault_offset: Optional[int] = None,
+    window_before: int = 16,
+    window_after: int = 64,
+    arch: str = "x86_64",
+) -> Dict:
     """Return analysis dict for the given buffer and optional fault offset."""
-    analyzer = CapstoneAnalyzer(arch)
     if fault_offset is None:
         fault_offset = 0
+    if fault_offset < 0:
+        raise ValueError("fault_offset must be >= 0")
+    if window_before < 0 or window_after < 0:
+        raise ValueError("window sizes must be >= 0")
 
-    start = max(0, fault_offset - window_before)
-    end = min(len(data), fault_offset + window_after)
+    analyzer = CapstoneAnalyzer(arch)
+    start = max(0, min(len(data), fault_offset - window_before))
+    end = max(start, min(len(data), fault_offset + window_after))
     window = data[start:end]
     disasm = analyzer.disassemble(window, base_addr=start)
 
-    return {
+    result: Dict = {
         "module": "unknown",
         "arch": arch,
         "fault_offset": fault_offset,
@@ -129,14 +88,19 @@ def analyze_buffer(data: bytes, fault_offset: Optional[int] = None, window_befor
         "window_start": start,
         "window_end": end,
     }
+    if len(data) > 0 and fault_offset >= len(data):
+        result["warning"] = "offset_out_of_range"
+    return result
 
 
-def generate_report(analysis: dict, output_path: Path) -> None:
-    """Write a human-readable Markdown report."""
+def generate_report(analysis: Dict, output_path: Path) -> None:
+    """Write a human-readable Markdown report, creating parent directories if needed."""
+    output_path.parent.mkdir(parents=True, exist_ok=True)
     lines = [
         "# BootFuzz Crash Report",
         "",
         f"- **Module**: `{analysis.get('module', 'unknown')}`",
+        f"- **Architecture**: `{analysis.get('arch', 'x86_64')}`",
         f"- **Fault Offset**: `0x{analysis.get('fault_offset', 0):x}`",
         f"- **Input Size**: {analysis.get('input_size', 0)} bytes",
         f"- **Disassembly Window**: 0x{analysis.get('window_start', 0):x} – 0x{analysis.get('window_end', 0):x}",
@@ -154,7 +118,7 @@ def generate_report(analysis: dict, output_path: Path) -> None:
     lines.append("1. Feed the crashing input to `scripts/prepare_qemu_repro.sh` to obtain a ready-to-run QEMU directory.")
     lines.append("2. Optionally run `scripts/rule_scanner.py --rules rules/` against the same module for known-pattern matching.")
 
-    output_path.write_text("\n".join(lines) + "\n")
+    output_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(f"[+] Markdown report written to {output_path}")
 
 
@@ -173,19 +137,12 @@ Examples:
 
   # Disassemble around a fault offset discovered by a fuzzer
   python3 scripts/analyze_crash.py firmware.bin --offset 0x1a4c --report ./reports/crash.md
-
-Input:
-  Any binary file (UEFI module, firmware volume, or extracted boot image).
-
-Output:
-  - <report>.md   human-readable Markdown with disassembly
-  - <report>.json machine-readable JSON
-"""
+""",
     )
     parser.add_argument("input", nargs="?", type=Path, help="Path to the binary boot image or extracted module")
     parser.add_argument(
         "--arch",
-        choices=sorted(ARCH_MAP.keys()),
+        choices=sorted(ARCH_SPECS.keys()),
         default=None,
         help="Target architecture for disassembly (default: auto-detect)",
     )
@@ -232,19 +189,40 @@ Output:
     return parser
 
 
-def _analyze_one(path: Path, args, report: Path) -> None:
-    data = path.read_bytes()
-    arch = args.arch or detect_arch(data)
-    analysis = analyze_buffer(
-        data,
-        fault_offset=args.offset,
-        window_before=args.window_before,
-        window_after=args.window_after,
-        arch=arch,
-    )
-    analysis["module"] = path.name
+def _analyze_one(path: Path, args: argparse.Namespace, report: Path) -> str:
+    with ByteReader.open_file(path) as reader:
+        size = len(reader)
+        header_probe = reader.slice(0, min(size, 4096))
+        arch = args.arch or detect_arch(header_probe)
+        start = max(0, min(size, args.offset - args.window_before))
+        end = max(start, min(size, args.offset + args.window_after))
+        window = reader.slice(start, end - start)
+
+    if size > 0 and args.offset >= size:
+        print(
+            f"[!] Warning: --offset {args.offset:#x} is at or beyond input size "
+            f"({size:#x}); disassembly window may be empty",
+            file=sys.stderr,
+        )
+
+    analyzer = CapstoneAnalyzer(arch)
+    disasm = analyzer.disassemble(window, base_addr=start)
+    analysis: Dict = {
+        "module": path.name,
+        "arch": arch,
+        "fault_offset": args.offset,
+        "disassembly": disasm,
+        "input_size": size,
+        "window_start": start,
+        "window_end": end,
+    }
+    if size > 0 and args.offset >= size:
+        analysis["warning"] = "offset_out_of_range"
     generate_report(analysis, report)
-    report.with_suffix(".json").write_text(json.dumps(analysis, indent=2) + "\n")
+    json_path = report.with_suffix(".json")
+    json_path.write_text(json.dumps(analysis, indent=2) + "\n", encoding="utf-8")
+    print(f"[+] JSON report written to {json_path}")
+    return arch
 
 
 def main() -> None:
@@ -253,31 +231,46 @@ def main() -> None:
 
     if args.input is None and args.dir is None:
         parser.error("input or --dir is required")
+    if args.offset < 0:
+        parser.error("--offset must be >= 0")
+    if args.window_before < 0 or args.window_after < 0:
+        parser.error("--window-before and --window-after must be >= 0")
 
-    if args.dir is not None:
-        if not args.dir.is_dir():
-            parser.error(f"not a directory: {args.dir}")
-        files = sorted(p for p in args.dir.iterdir() if p.is_file() and p.name != "INDEX.txt")
-        if not files:
-            parser.error(f"no files in {args.dir}")
-        out_root = args.report.parent if args.report.parent != Path("") else Path(".")
-        out_root.mkdir(parents=True, exist_ok=True)
-        for f in files:
-            _analyze_one(f, args, out_root / f"{f.stem}.md")
-        return
+    try:
+        if args.dir is not None:
+            if not args.dir.is_dir():
+                parser.error(f"not a directory: {args.dir}")
+            files = sorted(p for p in args.dir.iterdir() if p.is_file() and p.name != "INDEX.txt")
+            if not files:
+                parser.error(f"no files in {args.dir}")
+            out_root = args.report.parent if args.report.parent != Path("") else Path(".")
+            out_root.mkdir(parents=True, exist_ok=True)
+            # Detect duplicate stems so foo.bin and foo.efi never overwrite each other.
+            stem_counts: Dict[str, int] = {}
+            for f in files:
+                stem_counts[f.stem] = stem_counts.get(f.stem, 0) + 1
+            for f in files:
+                out_name = f"{f.name}.md" if stem_counts[f.stem] > 1 else f"{f.stem}.md"
+                _analyze_one(f, args, out_root / out_name)
+            return
 
-    if not args.input.is_file():
-        parser.error(f"input file not found: {args.input}")
+        if not args.input.is_file():
+            parser.error(f"input file not found: {args.input}")
 
-    _analyze_one(args.input, args, args.report)
-    if args.ghidra_config:
-        cfg = {
-            "binary": str(args.input.resolve()),
-            "arch": args.arch or "auto",
-            "auto_detected": args.arch is None,
-        }
-        args.ghidra_config.write_text(json.dumps(cfg, indent=2) + "\n")
-        print(f"[+] Ghidra config written to {args.ghidra_config}")
+        resolved_arch = _analyze_one(args.input, args, args.report)
+        if args.ghidra_config:
+            args.ghidra_config.parent.mkdir(parents=True, exist_ok=True)
+            cfg = {
+                "binary": str(args.input.resolve()),
+                "arch": resolved_arch,
+                "auto_detected": args.arch is None,
+                "ghidra": ghidra_spec_dict(resolved_arch),
+            }
+            args.ghidra_config.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+            print(f"[+] Ghidra config written to {args.ghidra_config}")
+    except RuntimeError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        sys.exit(1)
 
 
 if __name__ == "__main__":

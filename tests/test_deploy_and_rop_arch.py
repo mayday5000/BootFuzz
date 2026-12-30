@@ -7,14 +7,13 @@ Tests for:
 - uefi_key_tool / build_rop_payload flags still parse
 """
 
+from __future__ import annotations
+
 import os
-import stat
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
-
-import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts"
@@ -67,8 +66,18 @@ def test_deploy_sh_macos_branch_with_fake_brew():
             "exit 0\n"
         )
         brew.chmod(0o755)
+        # fake python3 so deploy.sh does not attempt live network pip installs during unit tests
+        py = bindir / "python3"
+        py.write_text("#!/bin/sh\nexit 0\n")
+        py.chmod(0o755)
+        # fake ROP/harness binaries so the test stays fast, offline, and read-only
+        for fake_cmd in ("ROPgadget", "ropper"):
+            p = bindir / fake_cmd
+            p.write_text("#!/bin/sh\nexit 0\n")
+            p.chmod(0o755)
         env = os.environ.copy()
         env["PATH"] = f"{bindir}:{env.get('PATH', '')}"
+        env["BOOTFUZZ_SKIP_HARNESS_BUILD"] = "1"
         r = subprocess.run(
             ["bash", str(DEPLOY)],
             cwd=ROOT,

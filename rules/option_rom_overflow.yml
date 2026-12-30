@@ -2,10 +2,11 @@ BRLY-OPTION-ROM-OVERFLOW:
   meta:
     author: BootFuzz
     name: BRLY-OPTION-ROM-OVERFLOW
-    description: Markers associated with legacy option ROM or PXE option buffer handling
+    description: Markers associated with legacy PCI Option ROM headers or oversized ROM declarations
     namespace: vulnerabilities
   wide_strings:
     - utf16le: OptionROM
     - utf16le: PXE
   hex_strings:
-    - 55AA         # option ROM signature
+    - "55AAFFFF4F5054494F4E524F4D"  # 0x55AA + 0xFFFF size marker + "OPTIONROM"
+    - "55AA....50434952"            # Option ROM signature + "PCIR" PCI data structure

@@ -1,0 +1,5 @@
+# Core runtime dependencies for BootFuzz
+PyYAML>=6.0
+capstone>=4.0
+keystone-engine>=0.9.2
+Brotli>=1.0.9

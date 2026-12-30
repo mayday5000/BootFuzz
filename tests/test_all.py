@@ -106,15 +106,24 @@ def test_samples_are_readable():
 # ---------------------------------------------------------------------------
 
 PY_SCRIPTS = [
+    "afl_harness.py",
     "analyze_crash.py",
     "assemble_payload.py",
+    "binwalk_handoff.py",
+    "build_rop_payload.py",
     "byte_reader.py",
+    "craft_attack_flash.py",
+    "ffs_fv_scanner.py",
+    "gdb_load_symbol.py",
     "generate_exploit.py",
     "generate_payload.py",
     "generate_rop.py",
     "ghidra_loader.py",
     "rule_scanner.py",
     "simple_fuzzer.py",
+    "uefi_extract.py",
+    "uefi_key_tool.py",
+    "verify_pkfail.py",
 ]
 
 
@@ -124,9 +133,8 @@ def test_script_help(name):
         [sys.executable, str(SCRIPTS / name), "--help"],
         capture_output=True, text=True, timeout=30,
     )
-    # byte_reader may not have --help; accept 0 or a usage message
-    assert r.returncode == 0 or "usage" in (r.stdout + r.stderr).lower(), \
-        f"{name} --help failed: {r.stderr}"
+    assert r.returncode == 0, f"{name} --help failed: {r.stderr}"
+    assert "usage" in r.stdout.lower()
 
 
 def test_prepare_qemu_help():

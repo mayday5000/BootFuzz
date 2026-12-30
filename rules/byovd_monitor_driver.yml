@@ -9,6 +9,6 @@ BRLY-BYOVD-MONITOR-DRIVER:
     - utf16le: ASTRA64
     - utf16le: ArgusMonitor
   hex_strings:
-    - 534956583634          # "SIVX64"
-    - 41535452413634        # "ASTRA64"
-    - 41726775734D6F6E69746F72  # "ArgusMonitor"
+    - "534956583634"             # "SIVX64"
+    - "41535452413634"           # "ASTRA64"
+    - "41726775734D6F6E69746F72" # "ArgusMonitor"

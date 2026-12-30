@@ -5,6 +5,8 @@ Unit tests for the ready-made QEMU disk scripts.
 - generate_qemu_disks.sh creates the expected images
 - check_qemu_disks.sh detects missing images and invokes the generator
 - both scripts are idempotent
+
+qcow2 generation requires qemu-img; tests skip those checks when it is absent.
 """
 
 import os
@@ -31,7 +33,9 @@ EXPECTED_QCOW2 = [
     "fat_payload_aarch64.qcow2",
     "fat_payload_riscv64.qcow2",
 ]
-EXPECTED = EXPECTED_RAW + EXPECTED_QCOW2
+
+HAS_QEMU_IMG = shutil.which("qemu-img") is not None
+EXPECTED = EXPECTED_RAW + (EXPECTED_QCOW2 if HAS_QEMU_IMG else [])
 
 
 @pytest.fixture
@@ -65,6 +69,9 @@ def test_generate_creates_expected_images(isolated_tree):
         path = samples / name
         assert path.is_file(), f"missing {name}"
         assert path.stat().st_size > 0
+    if not HAS_QEMU_IMG:
+        # Confirm the script warned about missing qemu-img
+        assert "qemu-img not found" in r.stderr
 
 
 def test_generate_is_idempotent(isolated_tree):
@@ -108,8 +115,12 @@ def test_check_noop_when_present(isolated_tree):
         timeout=30,
     )
     assert r.returncode == 0
-    # file still present and not required to change
     assert marker.is_file()
+    assert marker.stat().st_mtime == mtime
+    # Verify FAT16 boot signature 0x55AA is present in generated raw disk
+    sector0 = marker.read_bytes()[:512]
+    assert sector0[510:512] == b"\x55\xaa"
+    assert b"FAT16" in sector0
 
 
 def test_help_flags():
@@ -119,6 +130,7 @@ def test_help_flags():
         assert "format" in r.stdout.lower()
 
 
+@pytest.mark.skipif(not HAS_QEMU_IMG, reason="qemu-img not installed; qcow2 generation skipped")
 def test_generate_qcow2_only(isolated_tree):
     td, samples = isolated_tree
     r = subprocess.run(
