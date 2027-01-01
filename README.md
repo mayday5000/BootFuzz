@@ -1205,7 +1205,7 @@ Architecture is either supplied explicitly (`--arch` / `-a`) or auto-detected fr
 ```
 BootFuzz/
 ├── README.md                      # This document
-├── LICENSE                        # MIT License
+├── LICENSE                        # GPLv3
 ├── Makefile                       # Build harness, verify asm, run tests & linters
 ├── pyproject.toml                 # Python package & pytest/ruff config
 ├── requirements.txt               # Runtime Python dependencies
@@ -1333,7 +1333,7 @@ make release
 
 ## License
 
-This project is licensed under the [MIT License](https://github.com/mayday5000/BootFuzz/blob/main/LICENSE). Copyright (c) 2026 Damian Andres Ulanowicz.
+This project is licensed under the [GNU General Public License v3.0](LICENSE). Copyright (c) 2026 Damian Andres Ulanowicz.
 
 ### Third-party materials
 
